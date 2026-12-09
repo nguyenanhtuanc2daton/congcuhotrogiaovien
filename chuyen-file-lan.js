@@ -40,7 +40,9 @@ function el(tag,attrs,text){
   if(text!=null)e.textContent=text;
   return e;
 }
-function rid(){return 'gv'+Math.random().toString(36).slice(2,8)+Math.random().toString(36).slice(2,5);}
+var PREFIX='gvlan';
+function newCode(){var a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',s='',i;for(i=0;i<6;i++)s+=a.charAt(Math.floor(Math.random()*a.length));return s;}
+function parseCode(v){v=String(v||'');var m=/[?&]lan=([A-Za-z0-9_-]+)/.exec(v);if(m)v=m[1];return v.replace(/[^A-Za-z0-9]/g,'').toUpperCase();}
 function saveBlob(blob,name){
   var a=document.createElement('a');
   a.href=URL.createObjectURL(blob);
@@ -65,6 +67,9 @@ function injectCss(){
   '.lan-qrbox{text-align:center;margin:12px 0}'+
   '.lan-qr{display:inline-block;background:#fff;padding:10px;border-radius:14px;box-shadow:0 6px 18px rgba(0,0,0,.35);width:min(300px,86%)}'+
   '.lan-qr svg{display:block;width:100%;height:auto}'+
+  '.lan-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:32px;font-weight:800;letter-spacing:.22em;margin:10px 0 0;padding-left:.22em}'+
+  '.lan-codeh{opacity:.75;font-size:13px;margin-top:8px}'+
+  '.lan-inp{flex:1 1 140px;min-width:0;padding:12px;font-size:22px;letter-spacing:.2em;text-transform:uppercase;text-align:center;border-radius:10px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:inherit;font-family:ui-monospace,Menlo,Consolas,monospace}'+
   '.lan-link{word-break:break-all;font-size:12px;opacity:.75;margin:8px auto 0;max-width:420px}'+
   '.lan-bar{height:8px;border-radius:99px;background:rgba(255,255,255,.15);overflow:hidden;margin-top:6px}'+
   '.lan-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#4f8cff,#37d6a0);transition:width .1s}'+
@@ -79,13 +84,13 @@ function injectCss(){
    ===================================================================== */
 function initSender(root){
   injectCss();
-  var items=[],seq=0,peer=null,peerP=null,conns=[],peerId=null;
+  var items=[],seq=0,peer=null,peerP=null,conns=[],peerId=null,peerCode=null;
 
   root.innerHTML='';
   var h=el('h3',{style:'margin:4px 0 8px'},'📡 Chuyển file từ LAN');
   var drop=el('div',{'class':'lan-drop',tabindex:'0'});
   drop.appendChild(el('b',null,'⬆ Kéo file vào đây hoặc bấm để chọn'));
-  drop.appendChild(el('span',{'class':'note'},'Chọn được nhiều file. Mã QR hiện ngay, điện thoại quét là tải về.'));
+  drop.appendChild(el('span',{'class':'note'},'Chọn được nhiều file. Mã QR và mã số hiện ngay, thiết bị kia quét QR hoặc nhập mã là tải về.'));
   var inp=el('input',{type:'file',multiple:'multiple',style:'display:none'});
   var stat=el('div',{'class':'status info'},'Chưa có file nào.');
   var list=el('div',{'class':'lan-files'});
@@ -96,15 +101,50 @@ function initSender(root){
   var bCopy=el('button',{'class':'ghost sm',type:'button'},'🔗 Sao chép link');
   var bStop=el('button',{'class':'sec sm',type:'button'},'⏹ Dừng chia sẻ');
   btns.appendChild(bCopy);btns.appendChild(bStop);
-  qrWrap.appendChild(qrBox);qrWrap.appendChild(linkTx);qrWrap.appendChild(btns);
+  var codeH=el('div',{'class':'lan-codeh'},'Không quét được QR? Nhập mã này ở thiết bị nhận:');
+  var codeTx=el('div',{'class':'lan-code'});
+  qrWrap.appendChild(qrBox);qrWrap.appendChild(codeH);qrWrap.appendChild(codeTx);qrWrap.appendChild(linkTx);qrWrap.appendChild(btns);
   var note=el('div',{'class':'note',style:'text-align:center'},
     'Giữ trang này mở trong lúc điện thoại tải. Điện thoại nên cùng Wi‑Fi với máy tính. File được truyền trực tiếp giữa 2 thiết bị, không lưu lên mạng.');
-  [h,drop,inp,stat,list,qrWrap,note].forEach(function(n){root.appendChild(n);});
+  var tabs=el('div',{'class':'bar',style:'margin:0 0 10px'});
+  var tS=el('button',{type:'button','class':'sm'},'📤 Gửi file');
+  var tR=el('button',{type:'button','class':'sec sm'},'📥 Nhận file bằng mã');
+  tabs.appendChild(tS);tabs.appendChild(tR);
+  var sendPane=el('div'),recvPane=el('div',{style:'display:none'});
+  [drop,inp,stat,list,qrWrap,note].forEach(function(n){sendPane.appendChild(n);});
+
+  /* --- Tab nhận file bằng mã (không cần camera) --- */
+  recvPane.appendChild(el('div',{'class':'note',style:'margin-bottom:8px'},
+    'Trên thiết bị đang gửi (điện thoại hoặc máy tính), mở công cụ này, thêm file rồi đọc mã 6 ký tự hiện ra. Nhập mã vào đây để tải file về máy này.'));
+  var rrow=el('div',{'class':'bar'});
+  var rin=el('input',{'class':'lan-inp',type:'text',maxlength:'120',placeholder:'MÃ',autocomplete:'off',autocapitalize:'characters',spellcheck:'false'});
+  var rgo=el('button',{type:'button'},'Kết nối');
+  rrow.appendChild(rin);rrow.appendChild(rgo);
+  var rbox=el('div',{style:'margin-top:8px'});
+  recvPane.appendChild(rrow);recvPane.appendChild(rbox);
+  var rcv=null;
+  function connectCode(){
+    var code=parseCode(rin.value);
+    if(code.length<4){rbox.innerHTML='';rbox.appendChild(el('div',{'class':'status err'},'Hãy nhập mã gồm 6 ký tự.'));return;}
+    if(rcv)rcv.destroy();
+    rbox.innerHTML='';
+    rcv=buildReceiver(rbox,PREFIX+code);
+  }
+  rgo.onclick=connectCode;
+  rin.onkeydown=function(e){if(e.key==='Enter')connectCode();};
+  function showTab(r){
+    sendPane.style.display=r?'none':'block';recvPane.style.display=r?'block':'none';
+    tS.className=r?'sec sm':'sm';tR.className=r?'sm':'sec sm';
+    if(r)setTimeout(function(){rin.focus();},50);
+  }
+  tS.onclick=function(){showTab(false);};
+  tR.onclick=function(){showTab(true);};
+  [h,tabs,sendPane,recvPane].forEach(function(n){root.appendChild(n);});
 
   function setStat(t,cls){stat.textContent=t;stat.className='status '+(cls||'info');}
 
   function shareUrl(){
-    var u=location.origin+location.pathname+'?lan='+peerId;
+    var u=location.origin+location.pathname+'?lan='+peerCode;
     return u;
   }
 
@@ -174,17 +214,23 @@ function initSender(root){
   function ensurePeer(){
     if(peerP)return peerP;
     peerP=loadScript(PEER_SRC,hasPeer).then(function(){
-      return new Promise(function(res,rej){
-        var id=rid(),p=new window.Peer(id),opened=false;
-        p.on('open',function(){opened=true;peer=p;peerId=id;res(p);});
-        p.on('connection',onConn);
-        p.on('disconnected',function(){try{p.reconnect();}catch(e){}});
-        p.on('error',function(e){
-          if(!opened){peerP=null;rej(e);}
-          else if(e&&e.type!=='peer-unavailable')setStat('⚠ Lỗi kết nối: '+(e.type||e.message),'err');
+      function tryOpen(n){
+        return new Promise(function(res,rej){
+          var code=newCode(),id=PREFIX+code,p=new window.Peer(id),opened=false;
+          p.on('open',function(){opened=true;peer=p;peerId=id;peerCode=code;res(p);});
+          p.on('connection',onConn);
+          p.on('disconnected',function(){try{p.reconnect();}catch(e){}});
+          p.on('error',function(e){
+            if(!opened){try{p.destroy();}catch(x){}rej(e);}
+            else if(e&&e.type!=='peer-unavailable')setStat('⚠ Lỗi kết nối: '+(e.type||e.message),'err');
+          });
+        }).catch(function(e){
+          if(e&&e.type==='unavailable-id'&&n<4)return tryOpen(n+1);
+          throw e;
         });
-      });
-    });
+      }
+      return tryOpen(0);
+    }).catch(function(e){peerP=null;throw e;});
     return peerP;
   }
 
@@ -195,6 +241,7 @@ function initSender(root){
       q.addData(url);q.make();
       qrBox.innerHTML=q.createSvgTag({cellSize:6,margin:0,scalable:true});
       linkTx.textContent=url;
+      codeTx.textContent=peerCode;
       qrWrap.style.display='block';
       if(location.protocol==='file:'||/^(localhost|127\.|\[::1\])/.test(location.hostname))
         setStat('⚠ Trang đang mở bằng địa chỉ nội bộ ('+location.host+') nên điện thoại không mở được link. Hãy mở công cụ bằng địa chỉ web của trang.','err');
@@ -219,7 +266,7 @@ function initSender(root){
     conns.forEach(function(c){try{c.close();}catch(e){}});
     conns=[];
     if(peer){try{peer.destroy();}catch(e){}}
-    peer=null;peerP=null;peerId=null;items=[];
+    peer=null;peerP=null;peerId=null;peerCode=null;items=[];
     qrWrap.style.display='none';qrBox.innerHTML='';
     renderList();setStat('Đã dừng chia sẻ. Chọn file mới để tạo mã QR khác.');
   }
@@ -245,27 +292,16 @@ function initSender(root){
 /* =====================================================================
    PHẦN 2 — ĐIỆN THOẠI (nhận): mở link ?lan=MÃ
    ===================================================================== */
-function initReceiver(id){
+function buildReceiver(inn,id){
   injectCss();
-  var ov=el('div',{id:'lanRecv'}),inn=el('div',{'class':'in'});
-  ov.appendChild(inn);
-  var top=el('div',{style:'display:flex;justify-content:space-between;align-items:center'});
-  top.appendChild(el('h2',null,'📥 Nhận file từ máy tính'));
-  var close=el('button',{'class':'lan-x',type:'button',title:'Đóng',style:'font-size:24px'},'✕');
-  top.appendChild(close);
-  var stat=el('div',{'class':'status info',style:'margin:8px 0'},'⏳ Đang kết nối tới máy tính…');
+  var stat=el('div',{'class':'status info',style:'margin:8px 0'},'⏳ Đang kết nối tới thiết bị gửi…');
   var listEl=el('div',{'class':'lan-files'});
   var allBtn=el('button',{type:'button',style:'display:none;width:100%;padding:12px;font-size:16px'},'⬇ Tải tất cả');
-  inn.appendChild(top);inn.appendChild(stat);inn.appendChild(listEl);inn.appendChild(allBtn);
-  document.body.appendChild(ov);
+  inn.appendChild(stat);inn.appendChild(listEl);inn.appendChild(allBtn);
 
   var peer=null,conn=null,files=[],rows={},tr={},queue=Promise.resolve(),auto=true,timer=null;
   function setStat(t,cls){stat.textContent=t;stat.className='status '+(cls||'info');}
-  close.onclick=function(){
-    try{if(peer)peer.destroy();}catch(e){}
-    ov.remove();
-    try{history.replaceState(null,'',location.pathname);}catch(e){}
-  };
+  function destroy(){clearTimeout(timer);try{if(peer)peer.destroy();}catch(e){}}
 
   function render(){
     listEl.innerHTML='';rows={};
@@ -302,7 +338,7 @@ function initReceiver(id){
       var m;try{m=JSON.parse(d);}catch(e){return;}
       if(m.t==='list'){
         files=m.files||[];render();
-        setStat(files.length?('✅ Đã kết nối — '+files.length+' file.'):'✅ Đã kết nối. Máy tính chưa chọn file.','ok');
+        setStat(files.length?('✅ Đã kết nối — '+files.length+' file.'):'✅ Đã kết nối. Thiết bị gửi chưa chọn file.','ok');
         if(auto&&files.length===1){auto=false;download(files[0].id);}
         else auto=false;
       }else if(m.t==='err'){
@@ -337,16 +373,35 @@ function initReceiver(id){
       conn=peer.connect(id,{reliable:true,serialization:'raw'});
       conn.on('open',function(){clearTimeout(timer);});
       conn.on('data',onData);
-      conn.on('close',function(){setStat('⚠ Máy tính đã ngắt kết nối. Quét lại mã QR nếu cần tải tiếp.','err');});
+      conn.on('close',function(){setStat('⚠ Thiết bị gửi đã ngắt kết nối. Quét lại QR hoặc nhập lại mã nếu cần tải tiếp.','err');});
       conn.on('error',function(e){setStat('⚠ Lỗi kết nối: '+(e&&e.message||e),'err');});
       timer=setTimeout(function(){
-        if(!conn.open)setStat('⚠ Không kết nối được. Kiểm tra: máy tính còn mở trang chia sẻ, điện thoại và máy tính cùng Wi‑Fi (tắt "cách ly thiết bị"/AP isolation trên router nếu có).','err');
+        if(!conn.open)setStat('⚠ Không kết nối được. Kiểm tra: thiết bị gửi còn mở trang chia sẻ, hai thiết bị cùng Wi‑Fi (tắt "cách ly thiết bị"/AP isolation trên router nếu có).','err');
       },20000);
     });
     peer.on('error',function(e){
-      setStat(e&&e.type==='peer-unavailable'?'⚠ Mã QR đã hết hạn hoặc máy tính đã dừng chia sẻ. Hãy tạo mã mới trên máy tính.':'⚠ Lỗi: '+(e&&(e.type||e.message)),'err');
+      setStat(e&&e.type==='peer-unavailable'?'⚠ Mã không đúng, đã hết hạn hoặc thiết bị gửi đã dừng chia sẻ. Hãy kiểm tra lại mã.':'⚠ Lỗi: '+(e&&(e.type||e.message)),'err');
     });
   }).catch(function(e){setStat('⚠ '+e.message,'err');});
+  return {destroy:destroy};
+}
+
+function initReceiver(code){
+  injectCss();
+  var ov=el('div',{id:'lanRecv'}),inn=el('div',{'class':'in'});
+  ov.appendChild(inn);
+  var top=el('div',{style:'display:flex;justify-content:space-between;align-items:center'});
+  top.appendChild(el('h2',null,'📥 Nhận file'));
+  var close=el('button',{'class':'lan-x',type:'button',title:'Đóng',style:'font-size:24px'},'✕');
+  top.appendChild(close);
+  var body=el('div');
+  inn.appendChild(top);inn.appendChild(body);
+  document.body.appendChild(ov);
+  var r=buildReceiver(body,PREFIX+code);
+  close.onclick=function(){
+    r.destroy();ov.remove();
+    try{history.replaceState(null,'',location.pathname);}catch(e){}
+  };
 }
 
 /* =====================================================================
@@ -356,7 +411,7 @@ function boot(){
   var root=document.getElementById('utLan');
   if(root)initSender(root);
   var m=/[?&]lan=([A-Za-z0-9_-]+)/.exec(location.search);
-  if(m)initReceiver(m[1]);
+  if(m)initReceiver(parseCode(m[1]));
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();
