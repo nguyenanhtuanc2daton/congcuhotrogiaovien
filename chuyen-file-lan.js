@@ -82,7 +82,7 @@ function initSender(root){
   var items=[],seq=0,peer=null,peerP=null,conns=[],peerId=null;
 
   root.innerHTML='';
-  var h=el('h3',{style:'margin:4px 0 8px'},'📲 Chuyển file từ LAN');
+  var h=el('h3',{style:'margin:4px 0 8px'},'📡 Chuyển file từ LAN');
   var drop=el('div',{'class':'lan-drop',tabindex:'0'});
   drop.appendChild(el('b',null,'⬆ Kéo file vào đây hoặc bấm để chọn'));
   drop.appendChild(el('span',{'class':'note'},'Chọn được nhiều file. Mã QR hiện ngay, điện thoại quét là tải về.'));
