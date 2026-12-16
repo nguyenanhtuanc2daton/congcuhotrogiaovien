@@ -1,3 +1,10 @@
+/* Máy chủ TURN Metered (đường dự phòng khi Wi‑Fi chặn kết nối trực tiếp) */
+window.LAN_ICE_SERVERS=[
+  {urls:'stun:stun.relay.metered.ca:80'},
+  {urls:'stun:stun.l.google.com:19302'},
+  {urls:['turn:global.relay.metered.ca:80','turn:global.relay.metered.ca:80?transport=tcp','turn:global.relay.metered.ca:443','turns:global.relay.metered.ca:443?transport=tcp'],
+   username:'0ccafa74c05e5c196b10cdde',credential:'uOKN3eKQT/grMKNz'}
+];
 /* Chuyển file từ LAN — kéo file vào máy tính → hiện mã QR → điện thoại quét để tải về.
    Cách hoạt động: truyền thẳng giữa 2 thiết bị bằng WebRTC (PeerJS). Internet chỉ dùng để "bắt tay" ban đầu,
    dữ liệu file đi trực tiếp máy tính → điện thoại, không lưu lên máy chủ nào.
@@ -9,6 +16,57 @@
 var PEER_SRC=['https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js','https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'];
 var QR_SRC=['https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js','https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js'];
 var CHUNK=64*1024, HIGH=8*1024*1024;
+
+/* Máy chủ STUN + TURN. TURN rất quan trọng: khi Wi‑Fi/router chặn kết nối trực tiếp giữa 2 thiết bị
+   (cách ly thiết bị, mDNS bị chặn, khác lớp mạng, trường học/cơ quan…), dữ liệu sẽ đi vòng qua TURN.
+   Muốn dùng TURN riêng (ổn định hơn), khai báo TRƯỚC khi nạp file này:
+   window.LAN_ICE_SERVERS=[{urls:'turn:ten-may-chu:3478',username:'...',credential:'...'}]; */
+var ICE_DEFAULT=[
+  {urls:'stun:stun.l.google.com:19302'},
+  {urls:'stun:stun1.l.google.com:19302'},
+  {urls:'stun:global.stun.twilio.com:3478'},
+  {urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turn:openrelay.metered.ca:443?transport=tcp','turns:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}
+];
+/* Cloudflare TURN: khai báo TRƯỚC khi nạp file này:  window.LAN_ICE_URL='https://ten-worker.ten-ban.workers.dev';
+   Worker (file cloudflare-turn-worker.js) giữ bí mật API token và trả về thông tin TURN có hạn dùng ngắn.
+   Hoặc dùng thẳng link của Metered (không cần thẻ): window.LAN_ICE_URL='https://TEN-APP.metered.live/api/v1/turn/credentials?apiKey=KHOA_CUA_CREDENTIAL'; */
+var iceCache=null,iceAt=0;
+function getIce(){
+  if(window.LAN_ICE_SERVERS&&window.LAN_ICE_SERVERS.length)return Promise.resolve(window.LAN_ICE_SERVERS);
+  if(!window.LAN_ICE_URL||typeof fetch!=='function')return Promise.resolve(ICE_DEFAULT);
+  if(iceCache&&Date.now()-iceAt<30*60*1000)return Promise.resolve(iceCache);
+  var ctl=typeof AbortController==='function'?new AbortController():null;
+  var tm=setTimeout(function(){if(ctl)ctl.abort();},5000);
+  return fetch(window.LAN_ICE_URL,{cache:'no-store',signal:ctl?ctl.signal:undefined}).then(function(r){
+    if(!r.ok)throw new Error('HTTP '+r.status);return r.json();
+  }).then(function(j){
+    var a=Array.isArray(j)?j:(j&&j.iceServers);if(a&&!Array.isArray(a))a=[a];
+    if(!a||!a.length)throw new Error('empty');
+    /* cổng 53 bị trình duyệt chặn → bỏ để khỏi chờ timeout */
+    a=a.map(function(o){
+      var u=[].concat(o.urls||o.url||[]).filter(function(x){return !/:53(\?|$)/.test(x);});
+      var c={urls:u};if(o.username)c.username=o.username;if(o.credential)c.credential=o.credential;return c;
+    }).filter(function(o){return o.urls.length;});
+    iceCache=a.concat(ICE_DEFAULT.slice(0,3));iceAt=Date.now();
+    return iceCache;
+  }).catch(function(){return ICE_DEFAULT;}).then(function(v){clearTimeout(tm);return v;});
+}
+function peerOpts(relay,servers){return {debug:0,config:{iceServers:servers||ICE_DEFAULT,iceTransportPolicy:relay?'relay':'all',iceCandidatePoolSize:2}};}
+function pathInfo(pc){
+  try{
+    return pc.getStats().then(function(st){
+      var map={},selId=null,pairs=[];
+      st.forEach(function(r){
+        map[r.id]=r;
+        if(r.type==='transport'&&r.selectedCandidatePairId)selId=r.selectedCandidatePairId;
+        if(r.type==='candidate-pair'&&(r.selected||(r.nominated&&r.state==='succeeded')))pairs.push(r);
+      });
+      var p=selId?map[selId]:pairs[0];if(!p)return '';
+      var l=map[p.localCandidateId],r=map[p.remoteCandidateId];
+      return ((l&&l.candidateType==='relay')||(r&&r.candidateType==='relay'))?'qua máy chủ trung gian':'trực tiếp';
+    }).catch(function(){return '';});
+  }catch(e){return Promise.resolve('');}
+}
 
 /* ---------- tiện ích ---------- */
 function loadScript(list,check){
@@ -105,7 +163,7 @@ function initSender(root){
   var codeTx=el('div',{'class':'lan-code'});
   qrWrap.appendChild(qrBox);qrWrap.appendChild(codeH);qrWrap.appendChild(codeTx);qrWrap.appendChild(linkTx);qrWrap.appendChild(btns);
   var note=el('div',{'class':'note',style:'text-align:center'},
-    'Giữ trang này mở trong lúc điện thoại tải. Điện thoại nên cùng Wi‑Fi với máy tính. File được truyền trực tiếp giữa 2 thiết bị, không lưu lên mạng.');
+    'Giữ trang này mở trong lúc điện thoại tải. Cùng Wi‑Fi thì nhanh nhất; nếu Wi‑Fi chặn kết nối trực tiếp, công cụ tự đi vòng qua máy chủ trung gian. Giữ màn hình điện thoại sáng khi đang chia sẻ. File không lưu lên mạng.');
   var tabs=el('div',{'class':'bar',style:'margin:0 0 10px'});
   var tS=el('button',{type:'button','class':'sm'},'📤 Gửi file');
   var tR=el('button',{type:'button','class':'sec sm'},'📥 Nhận file bằng mã');
@@ -211,26 +269,64 @@ function initSender(root){
     if(c.open)c.send(JSON.stringify({t:'end',id:id}));
   }
 
+  /* --- Giữ kết nối máy chủ bắt tay luôn sống (điện thoại khoá màn hình/chuyển tab sẽ làm rớt) --- */
+  var keepT=null,wl=null;
+  function lockScreen(){
+    try{
+      if(navigator.wakeLock&&!wl)navigator.wakeLock.request('screen').then(function(l){
+        wl=l;l.addEventListener('release',function(){wl=null;});
+      }).catch(function(){});
+    }catch(e){}
+  }
+  function ensureAlive(){
+    if(!peer||peer.destroyed)return;
+    if(peer.disconnected){try{peer.reconnect();}catch(e){}}
+  }
+  function onVis(){if(document.visibilityState==='visible'){ensureAlive();lockScreen();}}
+  function startKeep(){
+    lockScreen();
+    if(keepT)return;
+    keepT=setInterval(ensureAlive,3000);
+    document.addEventListener('visibilitychange',onVis);
+  }
+  function stopKeep(){
+    clearInterval(keepT);keepT=null;
+    document.removeEventListener('visibilitychange',onVis);
+    try{if(wl)wl.release();}catch(e){}
+    wl=null;
+  }
+
   function ensurePeer(){
     if(peerP)return peerP;
-    peerP=loadScript(PEER_SRC,hasPeer).then(function(){
+    peerP=Promise.all([loadScript(PEER_SRC,hasPeer),getIce()]).then(function(r){
+      var ice=r[1];
       function tryOpen(n){
         return new Promise(function(res,rej){
-          var code=newCode(),id=PREFIX+code,p=new window.Peer(id),opened=false;
-          p.on('open',function(){opened=true;peer=p;peerId=id;peerCode=code;res(p);});
+          var code=newCode(),id=PREFIX+code,p=new window.Peer(id,peerOpts(false,ice)),opened=false;
+          var to=setTimeout(function(){
+            if(!opened){try{p.destroy();}catch(x){}rej(new Error('Không nối được máy chủ bắt tay (PeerJS). Mạng có thể đang chặn — thử đổi mạng hoặc tắt VPN'));}
+          },15000);
+          p.on('open',function(){opened=true;clearTimeout(to);peer=p;peerId=id;peerCode=code;res(p);});
           p.on('connection',onConn);
-          p.on('disconnected',function(){try{p.reconnect();}catch(e){}});
-          p.on('error',function(e){
-            if(!opened){try{p.destroy();}catch(x){}rej(e);}
-            else if(e&&e.type!=='peer-unavailable')setStat('⚠ Lỗi kết nối: '+(e.type||e.message),'err');
+          p.on('disconnected',function(){
+            if(opened){setStat('⚠ Mất liên lạc máy chủ bắt tay, đang tự nối lại… (giữ trang này mở)','err');}
+            setTimeout(function(){try{if(!p.destroyed)p.reconnect();}catch(e){}},1000);
           });
+          p.on('error',function(e){
+            var t=e&&e.type;
+            if(!opened){clearTimeout(to);try{p.destroy();}catch(x){}rej(e);}
+            else if(t==='network'||t==='server-error'||t==='socket-error'||t==='socket-closed')setStat('⚠ Mạng không ổn định, đang tự nối lại…','err');
+            else if(t!=='peer-unavailable')setStat('⚠ Lỗi kết nối: '+(t||e.message),'err');
+          });
+          /* khi nối lại được máy chủ → trả trạng thái bình thường */
+          p.on('open',function(){if(opened)refreshStat();});
         }).catch(function(e){
           if(e&&e.type==='unavailable-id'&&n<4)return tryOpen(n+1);
           throw e;
         });
       }
       return tryOpen(0);
-    }).catch(function(e){peerP=null;throw e;});
+    }).then(function(p){startKeep();return p;}).catch(function(e){peerP=null;throw e;});
     return peerP;
   }
 
@@ -264,7 +360,7 @@ function initSender(root){
 
   function stopAll(){
     conns.forEach(function(c){try{c.close();}catch(e){}});
-    conns=[];
+    conns=[];stopKeep();
     if(peer){try{peer.destroy();}catch(e){}}
     peer=null;peerP=null;peerId=null;peerCode=null;items=[];
     qrWrap.style.display='none';qrBox.innerHTML='';
@@ -295,13 +391,21 @@ function initSender(root){
 function buildReceiver(inn,id){
   injectCss();
   var stat=el('div',{'class':'status info',style:'margin:8px 0'},'⏳ Đang kết nối tới thiết bị gửi…');
+  var retry=el('button',{type:'button','class':'sm',style:'display:none;margin:0 0 8px'},'🔄 Thử kết nối lại');
   var listEl=el('div',{'class':'lan-files'});
   var allBtn=el('button',{type:'button',style:'display:none;width:100%;padding:12px;font-size:16px'},'⬇ Tải tất cả');
-  inn.appendChild(stat);inn.appendChild(listEl);inn.appendChild(allBtn);
+  inn.appendChild(stat);inn.appendChild(retry);inn.appendChild(listEl);inn.appendChild(allBtn);
 
-  var peer=null,conn=null,files=[],rows={},tr={},queue=Promise.resolve(),auto=true,timer=null;
+  var peer=null,conn=null,files=[],rows={},tr={},auto=true,timer=null,gen=0,dead=false,unavail=0;
+  /* Lần 1: đường trực tiếp (nhanh, cùng Wi‑Fi). Lần 2: ép đi qua TURN (khi Wi‑Fi chặn kết nối trực tiếp). */
+  var ATTEMPTS=[
+    {relay:false,wait:12000,msg:'⏳ Đang kết nối tới thiết bị gửi…'},
+    {relay:true,wait:25000,msg:'⏳ Đang thử đường truyền dự phòng (qua máy chủ trung gian)…'}
+  ];
   function setStat(t,cls){stat.textContent=t;stat.className='status '+(cls||'info');}
-  function destroy(){clearTimeout(timer);try{if(peer)peer.destroy();}catch(e){}}
+  function clearT(){clearTimeout(timer);timer=null;}
+  function killPeer(){clearT();try{if(peer)peer.destroy();}catch(e){}peer=null;conn=null;}
+  function destroy(){dead=true;gen++;killPeer();}
 
   function render(){
     listEl.innerHTML='';rows={};
@@ -321,15 +425,23 @@ function buildReceiver(inn,id){
     allBtn.style.display=files.length>1?'block':'none';
   }
 
+  function resetRow(fid,txt){
+    var row=rows[fid];
+    if(row){row.btn.disabled=false;row.btn.textContent=txt||'⬇ Tải';}
+  }
+
   function download(fid){
     return new Promise(function(resolve){
       var f=files.filter(function(o){return o.id===fid;})[0];
-      if(!f||!conn||!conn.open)return resolve();
+      if(!f)return resolve();
+      if(!conn||!conn.open){setStat('⚠ Chưa kết nối với thiết bị gửi. Bấm "Thử kết nối lại".','err');retry.style.display='inline-block';return resolve();}
+      if(tr[fid])return resolve();
       var row=rows[fid];
       tr[fid]={name:f.name,size:f.size,chunks:[],got:0,done:function(){resolve();}};
       row.btn.disabled=true;row.btn.textContent='Đang tải…';
       row.bar.style.display='block';row.fill.style.width='0%';
-      conn.send(JSON.stringify({t:'get',id:fid}));
+      try{conn.send(JSON.stringify({t:'get',id:fid}));}
+      catch(e){delete tr[fid];resetRow(fid);setStat('⚠ Không gửi được yêu cầu tải: '+(e&&e.message||e),'err');resolve();}
     });
   }
 
@@ -343,21 +455,36 @@ function buildReceiver(inn,id){
         else auto=false;
       }else if(m.t==='err'){
         setStat('⚠ '+m.msg,'err');
+        var te=tr[m.id];if(te){delete tr[m.id];resetRow(m.id);te.done();}
       }else if(m.t==='end'){
         var t=tr[m.id];if(!t)return;
+        delete tr[m.id];
+        if(t.size&&t.got!==t.size){
+          setStat('⚠ File "'+t.name+'" nhận thiếu dữ liệu ('+fmt(t.got)+'/'+fmt(t.size)+'). Bấm tải lại.','err');
+          resetRow(m.id,'🔄 Tải lại');t.done();return;
+        }
         saveBlob(new Blob(t.chunks,{type:'application/octet-stream'}),t.name);
         var row=rows[m.id];
         if(row){row.fill.style.width='100%';row.btn.disabled=false;row.btn.textContent='✅ Xong — tải lại';}
-        delete tr[m.id];t.done();
+        t.done();
       }
-    }else if(d instanceof ArrayBuffer){
-      var fid=new DataView(d).getUint32(0),t2=tr[fid];
+    }else if(d&&typeof d==='object'&&d.byteLength!=null){
+      /* ArrayBuffer (hoặc Uint8Array/Blob-like đã chuyển thành buffer) */
+      var ab=d.buffer&&d.byteOffset!=null?d.buffer.slice(d.byteOffset,d.byteOffset+d.byteLength):d;
+      if(ab.byteLength<4)return;
+      var fid=new DataView(ab).getUint32(0),t2=tr[fid];
       if(!t2)return;
-      var part=d.slice(4);
+      var part=ab.slice(4);
       t2.chunks.push(part);t2.got+=part.byteLength;
       var rw=rows[fid];
       if(rw&&t2.size)rw.fill.style.width=Math.min(100,t2.got/t2.size*100).toFixed(1)+'%';
     }
+  }
+
+  function abortTransfers(txt){
+    Object.keys(tr).forEach(function(k){
+      var t=tr[k];delete tr[k];resetRow(+k,txt||'🔄 Tải lại');t.done();
+    });
   }
 
   allBtn.onclick=function(){
@@ -367,22 +494,85 @@ function buildReceiver(inn,id){
     q.then(function(){allBtn.disabled=false;});
   };
 
-  loadScript(PEER_SRC,hasPeer).then(function(){
-    peer=new window.Peer();
-    peer.on('open',function(){
-      conn=peer.connect(id,{reliable:true,serialization:'raw'});
-      conn.on('open',function(){clearTimeout(timer);});
-      conn.on('data',onData);
-      conn.on('close',function(){setStat('⚠ Thiết bị gửi đã ngắt kết nối. Quét lại QR hoặc nhập lại mã nếu cần tải tiếp.','err');});
-      conn.on('error',function(e){setStat('⚠ Lỗi kết nối: '+(e&&e.message||e),'err');});
-      timer=setTimeout(function(){
-        if(!conn.open)setStat('⚠ Không kết nối được. Kiểm tra: thiết bị gửi còn mở trang chia sẻ, hai thiết bị cùng Wi‑Fi (tắt "cách ly thiết bị"/AP isolation trên router nếu có).','err');
-      },20000);
+  function giveUp(reason){
+    var M={
+      unavailable:'⚠ Không thấy thiết bị gửi với mã này. Kiểm tra: nhập đúng mã chưa; thiết bị gửi còn mở trang chia sẻ (đừng khoá màn hình, đừng tắt tab) và đã thêm file; chưa bấm "Dừng chia sẻ".',
+      signal:'⚠ Không nối được máy chủ bắt tay (PeerJS). Mạng này có thể đang chặn: thử tắt VPN/DNS chặn, hoặc dùng 4G ở thiết bị này rồi bấm "Thử kết nối lại".',
+      other:'⚠ Hai thiết bị đã tìm thấy nhau nhưng không mở được đường truyền, kể cả đường trung gian. Thử: tắt VPN/Private DNS, bật–tắt Wi‑Fi, hoặc chuyển 1 thiết bị sang 4G rồi bấm "Thử kết nối lại". (Mạng trường/cơ quan chặn UDP/WebRTC thì cần TURN riêng — xem ghi chú đầu file.)'
+    };
+    setStat(M[reason]||M.other,'err');
+    retry.style.display='inline-block';
+  }
+
+  function start(n){
+    if(dead)return;
+    killPeer();
+    retry.style.display='none';
+    var g=++gen,A=ATTEMPTS[n],opened=false,sigOpen=false;
+    setStat(A.msg,'info');
+    function next(reason){
+      if(g!==gen||dead)return;
+      gen++;killPeer();
+      if(n+1<ATTEMPTS.length)start(n+1);else giveUp(reason);
+    }
+    Promise.all([loadScript(PEER_SRC,hasPeer),getIce()]).then(function(r){
+      if(g!==gen||dead)return;
+      var p;
+      try{p=new window.Peer(peerOpts(A.relay,r[1]));}catch(e){return next('other');}
+      peer=p;
+      timer=setTimeout(function(){next(sigOpen?'other':'signal');},A.wait);
+      p.on('open',function(){
+        if(g!==gen)return;
+        sigOpen=true;
+        var c=p.connect(id,{reliable:true,serialization:'raw'});
+        conn=c;
+        c.on('open',function(){
+          if(g!==gen)return;
+          opened=true;clearT();
+          pathInfo(c.peerConnection).then(function(txt){
+            if(g===gen&&txt&&stat.className.indexOf('ok')>=0&&stat.textContent.indexOf('(')<0)stat.textContent+=' ('+txt+')';
+          });
+        });
+        c.on('data',function(d){if(g===gen)onData(d);});
+        c.on('close',function(){
+          if(g!==gen)return;
+          if(!opened)return next('other');
+          abortTransfers();
+          setStat('⚠ Thiết bị gửi đã ngắt kết nối. Bấm "Thử kết nối lại" nếu cần tải tiếp.','err');
+          retry.style.display='inline-block';
+        });
+        c.on('error',function(e){
+          if(g!==gen)return;
+          if(!opened)next('other');
+          else setStat('⚠ Lỗi kết nối: '+(e&&e.message||e),'err');
+        });
+        var pc=c.peerConnection;
+        if(pc&&pc.addEventListener)pc.addEventListener('iceconnectionstatechange',function(){
+          if(g!==gen)return;
+          if(pc.iceConnectionState==='failed'&&!opened)next('other');
+        });
+      });
+      p.on('error',function(e){
+        if(g!==gen)return;
+        var t=e&&e.type;
+        if(t==='peer-unavailable'){
+          /* Có thể thiết bị gửi đang nối lại máy chủ → thử lại vài lần trước khi báo lỗi */
+          gen++;killPeer();
+          if(++unavail<=3){setStat('⏳ Chưa thấy thiết bị gửi, đang thử lại ('+unavail+'/3)…','info');setTimeout(function(){start(n);},2500);}
+          else giveUp('unavailable');
+          return;
+        }
+        if(!opened){
+          next((t==='network'||t==='server-error'||t==='socket-error'||t==='socket-closed')?'signal':'other');
+        }else setStat('⚠ Lỗi: '+(t||(e&&e.message)),'err');
+      });
+    }).catch(function(e){
+      if(g===gen&&!dead)setStat('⚠ '+e.message,'err');
     });
-    peer.on('error',function(e){
-      setStat(e&&e.type==='peer-unavailable'?'⚠ Mã không đúng, đã hết hạn hoặc thiết bị gửi đã dừng chia sẻ. Hãy kiểm tra lại mã.':'⚠ Lỗi: '+(e&&(e.type||e.message)),'err');
-    });
-  }).catch(function(e){setStat('⚠ '+e.message,'err');});
+  }
+
+  retry.onclick=function(){unavail=0;auto=true;start(0);};
+  start(0);
   return {destroy:destroy};
 }
 
