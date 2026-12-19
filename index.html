@@ -676,7 +676,7 @@ if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(CM
 <section class="panel" id="t8">
 <h2>🛠 Công cụ thường dùng</h2>
 <div class="bar"><label for="utSel" style="font-weight:600">Chọn công cụ:</label>
-<select id="utSel"><option value="utWheel" selected>🎯 Gọi tên học sinh</option><option value="utTimer">⏱ Đếm giờ &amp; chia nhóm</option><option value="utLich">📅 Lịch báo giảng tự động</option><option value="utKeoCo">🪢 Kéo co &amp; Ôn tập kiến thức</option><option value="utQr">📱 Tạo mã QR</option><option value="utLan">📡 Chuyển file từ LAN</option><option value="utFile">☁ Lưu file tạm</option></select></div>
+<select id="utSel"><option value="utWheel" selected>🎯 Gọi tên học sinh</option><option value="utTimer">⏱ Đếm giờ &amp; chia nhóm</option><option value="utLich">📅 Lịch báo giảng tự động</option><option value="utKeoCo">🪢 Kéo co &amp; Ôn tập kiến thức</option><option value="utChieuBai">📸 Chiếu bài học sinh</option><option value="utQr">📱 Tạo mã QR</option><option value="utLan">📡 Chuyển file từ LAN</option><option value="utFile">☁ Lưu file tạm</option></select></div>
 <div class="ut on" id="utWheel">
 <div id="t2">
 <h2>🎯 Vòng Quay Gọi Tên Học Sinh</h2>
@@ -707,6 +707,7 @@ if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(CM
 </div>
 <div class="ut" id="utLich"><div id="lbgRoot"></div></div>
 <div class="ut" id="utKeoCo"><div id="kcRoot"></div></div>
+<div class="ut" id="utChieuBai"><div id="cbRoot"></div></div>
 <div class="ut" id="utQr">
 <h3 style="margin:4px 0 8px">📱 Tạo mã QR</h3>
 <div class="bar"><input type="text" id="qrIn" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Dán đường link vào đây (vd: https://forms.gle/...)" style="flex:1 1 220px;min-width:0">
@@ -843,6 +844,7 @@ window.addEventListener('luufiletam:close',function(){if(s.value==='utFile'){s.v
 <script src="prompt-hub.js?v=20261103"></script>
 <script src="games.js?v=20261005"></script>
 <script src="keo-co.js?v=20261109f"></script>
+<script src="chieu-bai.js?v=20261219"></script>
 <script src="camera-chon.js?v=20261225"></script>
 <script src="aruco-chon.js?v=20261233"></script>
 <script src="hieu-ung.js?v=20261005"></script>
