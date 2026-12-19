@@ -227,7 +227,17 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       '#cbRoot .cb-th img{width:100%;height:72px;object-fit:cover;border-radius:6px;display:block}' +
       '#cbRoot .cb-th i{position:absolute;top:2px;right:4px;font-style:normal;font-size:14px}' +
       '.cb-tl.on{outline:3px solid #fbbf24}' +
-      '#cbRoot canvas.cb-cv{display:block;margin:8px auto;max-width:100%;max-height:70vh;background:#fff;border-radius:8px;touch-action:none}' +
+      '#cbEd{display:none;position:fixed;inset:0;z-index:2147483000;background:#000;align-items:center;justify-content:center;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none}' +
+      '#cbEd.on{display:flex}#cbEd canvas{display:block;background:#fff;touch-action:none}' +
+      '#cbEd .cb-fab{position:absolute;top:calc(env(safe-area-inset-top,0px) + 10px);width:48px;height:48px;border-radius:50%;border:0;padding:0;font-size:22px;line-height:48px;background:rgba(20,25,40,.78);color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.5)}' +
+      '#cbEd .cb-fl{left:10px}#cbEd .cb-fr{right:10px}' +
+      '#cbEd .cb-pill{position:absolute;top:calc(env(safe-area-inset-top,0px) + 20px);left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:999px;font-size:13px;color:#fff;background:rgba(22,163,74,.88);pointer-events:none;white-space:nowrap}' +
+      '#cbEd .cb-panel{position:absolute;top:calc(env(safe-area-inset-top,0px) + 68px);left:10px;right:10px;flex-wrap:wrap;gap:6px;padding:10px;border-radius:14px;background:rgba(20,25,40,.94)}' +
+      '#cbEd .cb-sheet{position:absolute;left:0;right:0;bottom:0;padding:10px 10px calc(env(safe-area-inset-bottom,0px) + 12px);border-radius:16px 16px 0 0;background:rgba(20,25,40,.96);color:#fff}' +
+      '#cbEd .cb-thumbs{display:flex;gap:8px;overflow-x:auto;padding:6px 2px;margin:0 0 8px}' +
+      '#cbEd .cb-th{flex:0 0 auto;width:84px;padding:4px;border-radius:10px;border:2px solid transparent;background:rgba(127,127,127,.25);position:relative;font-size:12px;color:#fff}' +
+      '#cbEd .cb-th.sel{border-color:#fbbf24}#cbEd .cb-th img{width:100%;height:64px;object-fit:cover;border-radius:6px;display:block}' +
+      '#cbEd .cb-th i{position:absolute;top:2px;right:4px;font-style:normal;font-size:14px}' +
       '#cbTv{position:fixed;inset:0;z-index:2147483000;background:#000;display:none;align-items:center;justify-content:center}' +
       '#cbTv.on{display:flex}#cbTv canvas{display:block;touch-action:none}' +
       '#cbTv{cursor:none}';
@@ -405,7 +415,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     return '<span class="cb-tools">' + TOOLS.map(function (t) {
       return '<button type="button" class="sm cb-tl' + (t[0] === 'hand' ? ' on' : '') + '" data-tool="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '<button type="button" class="sm sec" data-act="undo">↩ Hoàn tác</button><button type="button" class="sm sec" data-act="clear">🧹 Xoá nét</button>' +
-      '<button type="button" class="sm sec" data-act="zin">🔍＋</button><button type="button" class="sm sec" data-act="zout">🔍－</button><button type="button" class="sm sec" data-act="z1">1×</button></span>';
+      '<button type="button" class="sm sec" data-act="rot">⟳ Xoay ảnh</button></span>';
   }
   function bindTb(el, getBoard) {
     el.addEventListener('click', function (e) {
@@ -413,9 +423,6 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if (b.dataset.tool) { bd.tool = b.dataset.tool; el.querySelectorAll('.cb-tl').forEach(function (x) { x.classList.toggle('on', x === b); }); }
       else if (b.dataset.act === 'undo') bd.undo();
       else if (b.dataset.act === 'clear') bd.clear();
-      else if (b.dataset.act === 'zin') bd.zoomBy(1.5);
-      else if (b.dataset.act === 'zout') bd.zoomBy(1 / 1.5);
-      else if (b.dataset.act === 'z1') bd.resetView();
     });
   }
 
@@ -440,6 +447,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     photos.forEach(function (p) { if (p.url) URL.revokeObjectURL(p.url); });
     photos = []; S.shownId = S.selId = S.pendShow = null; S.n = 0; S.hostSid = null; S.lastCtl = S.lastHost = 0; S.brokers = []; S.fatal = '';
     board = null; latestQ = {};
+    var ed = document.getElementById('cbEd'); if (ed && ed.parentNode) ed.parentNode.removeChild(ed);
+    document.documentElement.style.overflow = '';
   }
   function fatalText(e) {
     if (e && e.message === 'nocrypto') return 'Trình duyệt chặn mã hoá (cần mở trang bằng địa chỉ https://). Hãy dùng https://nguyentuan.pages.dev';
@@ -490,7 +499,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       else if (okCount() === 0) setSt('⏳ Đang nối mạng trung gian...', 'info');
       else setSt('Phòng đã sẵn sàng — đang chờ điện thoại vào...', 'info');
     } else if (S.view === 'ctl') {
-      var heard = S.lastHost && Date.now() - S.lastHost < 16000;
+      var heard = S.lastHost && Date.now() - S.lastHost < 16000; updatePill();
       if (S.fatal) setSt('⚠ ' + S.fatal, 'warn');
       else if (heard) { if (!S.syncMsg) setSt('✅ Đã kết nối tivi', 'ok'); }
       else if (S.lastHost) setSt('⚠ Mất liên lạc với tivi — đang thử lại...', 'warn');
@@ -664,35 +673,50 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       '<input type="file" id="cbF1" accept="image/*" capture="environment" hidden>' +
       '<input type="file" id="cbF2" accept="image/*" multiple hidden>' +
       '<div id="cbNone" class="note">Bấm <b>Chụp bài</b> để chụp từng bài (chụp nhiều lần để có nhiều bài). Sau đó <b>chạm vào ảnh nhỏ</b> bài nào thì bài đó hiện lên tivi.</div>' +
-      '<div id="cbThumbs" class="cb-thumbs"></div>' +
-      '<div id="cbEd" style="display:none"><div class="bar" id="cbTb">' + tbHTML() + '</div>' +
-      '<canvas id="cbCv" class="cb-cv" width="4" height="3"></canvas>' +
-      '<div class="note" style="text-align:center">✋ Chế độ Xem: 1 ngón kéo ảnh · 2 ngón phóng to / thu nhỏ · chạm 2 lần để phóng nhanh. Chọn một bút để vẽ (khi đang vẽ, 2 ngón vẫn phóng / thu được). Tivi hiện giống hệt.</div>' +
-      '<div class="bar" style="justify-content:center"><button type="button" class="sec sm" id="cbRot">⟳ Xoay</button>' +
-      '<button type="button" class="sec sm" id="cbName">✏ Đặt tên</button>' +
-      '<button type="button" class="sec sm" id="cbDel">🗑 Xoá bài</button></div></div>';
+      '<div id="cbThumbs" class="cb-thumbs"></div>';
     $('#cbRoomTag').textContent = code;
+    var old = document.getElementById('cbEd'); if (old && old.parentNode) old.parentNode.removeChild(old);
+    var ed = document.createElement('div'); ed.id = 'cbEd';
+    ed.innerHTML =
+      '<canvas id="cbCv" class="cb-cv" width="4" height="3"></canvas>' +
+      '<button type="button" class="cb-fab cb-fl" id="cbMenuBtn" title="Công cụ">✋</button>' +
+      '<div class="cb-pill" id="cbPill"></div>' +
+      '<button type="button" class="cb-fab cb-fr" id="cbSwitchBtn" title="Chọn bài khác">🖼</button>' +
+      '<div class="cb-panel" id="cbTb" style="display:none">' + tbHTML() + '</div>' +
+      '<div class="cb-sheet" id="cbSheet" style="display:none"><div class="cb-thumbs" id="cbThumbs2"></div>' +
+      '<div class="bar" style="justify-content:center"><button type="button" class="sec sm" id="cbSnap2">📷 Chụp thêm</button>' +
+      '<button type="button" class="sec sm" id="cbOff2">⏹ Tắt chiếu</button>' +
+      '<button type="button" class="sec sm" id="cbDel">🗑 Xoá bài</button>' +
+      '<button type="button" class="sm" id="cbBack">⬅ Về danh sách</button></div></div>';
+    document.body.appendChild(ed);
     board = createBoard($('#cbCv'), function (p) { sendStrokes(p); }, { onView: function (p) { sendView(p); } });
     bindTb($('#cbTb'), function () { return board; });
+    $('#cbTb').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.tool) {
+        var mb = $('#cbMenuBtn'); mb.textContent = TOOL_ICON[b.dataset.tool] || '🛠';
+        mb.style.background = TOOL_BG[b.dataset.tool] || 'rgba(20,25,40,.78)'; mb.style.color = b.dataset.tool === 'hl' ? '#000' : '#fff';
+      } else if (b.dataset.act === 'rot') { var rp = findP(S.selId); if (rp) rotate(rp); }
+      showPanel(false);
+    });
+    $('#cbMenuBtn').onclick = function () { var on = $('#cbTb').style.display === 'none'; toggleSheet(false); showPanel(on); };
+    $('#cbSwitchBtn').onclick = function () { var on = $('#cbSheet').style.display === 'none'; showPanel(false); toggleSheet(on); };
+    $('#cbBack').onclick = closeFull;
+    $('#cbSnap2').onclick = function () { $('#cbF1').click(); };
+    $('#cbOff2').onclick = function () { S.shownId = null; if (link) link.send({ t: 'show', id: null }); closeFull(); setSt('Đã tắt chiếu', 'info'); };
     $('#cbSnap').onclick = function () { $('#cbF1').click(); };
     $('#cbPick').onclick = function () { $('#cbF2').click(); };
     $('#cbF1').onchange = $('#cbF2').onchange = function (e) { var f = e.target.files; if (f && f.length) addFiles(f); e.target.value = ''; };
     $('#cbOff').onclick = function () { S.shownId = null; if (link) link.send({ t: 'show', id: null }); renderThumbs(); setSt('Đã tắt chiếu', 'info'); };
     $('#cbRe').onclick = function () { var c = code, ph = photos, sel = S.selId, sh = S.shownId; timers.forEach(clearInterval); timers = []; if (link) link.close(); link = null; S.lastHost = 0; S.hostSid = null; S.brokers = []; S.fatal = ''; restartCtl(c, ph, sel, sh); };
     $('#cbExit').onclick = function () { viewLobby(); };
-    $('#cbRot').onclick = function () { var p = findP(S.selId); if (p) rotate(p); };
-    $('#cbName').onclick = function () {
-      var p = findP(S.selId); if (!p) return;
-      var n = prompt('Tên bài (ví dụ: tên học sinh):', p.label);
-      if (n && n.trim()) { p.label = n.trim().slice(0, 30); renderThumbs(); }
-    };
     $('#cbDel').onclick = function () {
       var p = findP(S.selId); if (!p || !confirm('Xoá "' + p.label + '" khỏi danh sách?')) return;
       if (link) link.send({ t: 'del', id: p.id });
       if (p.url) URL.revokeObjectURL(p.url);
       photos = photos.filter(function (z) { return z !== p; });
       if (S.shownId === p.id) S.shownId = null;
-      S.selId = null; board.set(null); renderThumbs();
+      S.selId = null; board.set(null); closeFull();
     };
     renderThumbs();
   }
@@ -710,25 +734,54 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     photos.forEach(function (p) { p.sentAt = 0; });
     setSt('Đang kết nối lại...', 'info');
   }
-  function renderThumbs() {
-    var box = $('#cbThumbs'); if (!box) return;
-    box.innerHTML = '';
+  var TOOL_ICON = { hand: '✋', red: '🖊', blue: '🖊', green: '🖊', hl: '🖍', ok: '✓', no: '✗', erase: '🩹' };
+  var TOOL_BG = { red: '#e11d48', blue: '#2563eb', green: '#16a34a', hl: '#facc15' };
+  function showPanel(on) { var e = $('#cbTb'); if (e) e.style.display = on ? 'flex' : 'none'; }
+  function toggleSheet(on) { var e = $('#cbSheet'); if (e) e.style.display = on ? 'block' : 'none'; }
+  function fitCv() {
+    var p = board && board.p, cv = $('#cbCv'); if (!cv || !p || !p.img) return;
+    var k = Math.min(window.innerWidth / p.w, window.innerHeight / p.h);
+    cv.style.width = Math.floor(p.w * k) + 'px'; cv.style.height = Math.floor(p.h * k) + 'px';
+  }
+  function openFull() {
+    var ed = $('#cbEd'); if (!ed) return;
+    ed.classList.add('on'); document.documentElement.style.overflow = 'hidden';
+    showPanel(false); toggleSheet(false); fitCv(); updatePill();
+  }
+  function closeFull() {
+    var ed = $('#cbEd'); if (ed) ed.classList.remove('on');
+    document.documentElement.style.overflow = ''; renderThumbs();
+  }
+  function updatePill() {
+    var e = $('#cbPill'); if (!e) return;
+    var heard = S.lastHost && Date.now() - S.lastHost < 16000;
+    e.textContent = heard ? (S.shownId ? '📺 Đang chiếu' : '🔌 Đã kết nối') : '⚠ Mất kết nối';
+    e.style.background = heard ? 'rgba(22,163,74,.88)' : 'rgba(220,38,38,.92)';
+  }
+  function fillThumbs(box, inFull) {
+    if (!box) return; box.innerHTML = '';
     photos.forEach(function (p) {
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'cb-th' + (p.id === S.selId ? ' sel' : '');
       b.innerHTML = '<img alt=""><span></span>' + (p.id === S.shownId ? '<i>📺</i>' : '');
       b.querySelector('img').src = p.url; b.querySelector('span').textContent = p.label;
-      b.onclick = function () { selectPhoto(p.id); };
+      b.onclick = function () { selectPhoto(p.id); if (inFull) toggleSheet(false); else openFull(); };
       box.appendChild(b);
     });
-    $('#cbEd').style.display = S.selId ? '' : 'none';
-    $('#cbNone').style.display = photos.length ? 'none' : '';
+  }
+  function renderThumbs() {
+    fillThumbs($('#cbThumbs'), false); fillThumbs($('#cbThumbs2'), true);
+    var n = $('#cbNone'); if (n) n.style.display = photos.length ? 'none' : '';
   }
   function selectPhoto(id) {
     var p = findP(id); if (!p) return;
     S.selId = id; S.shownId = id;
-    board.set(p); if (link) link.send({ t: 'show', id: id, v: p.view || null });
-    renderThumbs(); setSt('📺 Đang chiếu: ' + p.label, 'ok');
+    board.set(p); fitCv(); if (link) link.send({ t: 'show', id: id, v: p.view || null });
+    renderThumbs(); updatePill(); setSt('📺 Đang chiếu: ' + p.label, 'ok');
+  }
+  if (typeof document !== 'undefined') {
+    window.addEventListener('resize', fitCv);
+    document.addEventListener('keydown', function (e) { var ed = $('#cbEd'); if (e.key === 'Escape' && ed && ed.classList.contains('on')) closeFull(); });
   }
 
   /* ---------- xử lý ảnh ---------- */
@@ -780,7 +833,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         if (p.url) URL.revokeObjectURL(p.url);
         p.blob = b; p.bytes = new Uint8Array(ab); p.w = c.width; p.h = c.height; p.ver++; p.sentAt = 0; p.view = null; p.url = URL.createObjectURL(b);
         var im = new Image();
-        im.onload = function () { p.img = im; if (S.selId === p.id) board.set(p); renderThumbs(); if (S.lastHost && link) sendPhoto(p); };
+        im.onload = function () { p.img = im; if (S.selId === p.id) { board.set(p); fitCv(); } renderThumbs(); if (S.lastHost && link) sendPhoto(p); };
         im.src = p.url;
       });
     }, 'image/jpeg', 0.8);
