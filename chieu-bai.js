@@ -19,13 +19,15 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
  * Điện thoại và tivi cùng nối ra internet tới 3 máy chủ trung gian công cộng (EMQX, HiveMQ, Mosquitto)
  * qua cổng wss. Gửi song song cả 3, chỉ cần 1 máy chủ sống là chạy. Mọi dữ liệu (ảnh, nét vẽ) được
  * mã hoá AES-256-GCM bằng khoá sinh từ mật khẩu phòng, máy chủ trung gian chỉ thấy dữ liệu mã hoá.
- * Không lưu gì lên mạng; đóng trang là hết.
+ * Không lưu gì lên mạng. Riêng bài chụp + nét chấm được TỰ LƯU ngay trong bộ nhớ điện thoại (IndexedDB), mở lại là còn.
+ * v3: (1) tự lưu & khôi phục bài; (2) lưu ảnh đã chấm / gộp cả lớp thành 1 PDF kèm tên học sinh;
+ *     (7) ảnh chụp rõ hơn (cắt phần thừa, làm sáng giấy, tăng tương phản); (+) tivi hiện hình cây bút / cục tẩy theo tay giáo viên.
  */
 (function () {
   'use strict';
 
   var BASE = (function () { try { var s = document.currentScript; return s && s.src ? s.src.replace(/[^\/]*$/, '') : ''; } catch (e) { return ''; } })();
-  var VER = '20261220';
+  var VER = '20261233';
   var BROKERS = (typeof window !== 'undefined' && window.CB_BROKERS) || [
     { n: 'EMQX', u: 'wss://broker.emqx.io:8084/mqtt' },
     { n: 'HiveMQ', u: 'wss://broker.hivemq.com:8884/mqtt' },
@@ -243,6 +245,23 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       '#cbEd .cb-th{flex:0 0 auto;width:84px;padding:4px;border-radius:10px;border:2px solid transparent;background:rgba(127,127,127,.25);position:relative;font-size:12px;color:#fff}' +
       '#cbEd .cb-th.sel{border-color:#fbbf24}#cbEd .cb-th img{width:100%;height:64px;object-fit:cover;border-radius:6px;display:block}' +
       '#cbEd .cb-th i{position:absolute;top:2px;right:4px;font-style:normal;font-size:14px}' +
+      '#cbEd .cb-name{width:100%;box-sizing:border-box;font-size:16px;padding:9px 10px;margin:0 0 8px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#fff}' +
+      '#cbRoot .cb-saved{border:1px solid #fbbf24;background:rgba(251,191,36,.10)}' +
+      '#cbRoot .cb-conn{display:flex;gap:8px;margin:8px 0}#cbRoot .cb-conn input{flex:1;min-width:0;font-size:16px;padding:9px;border-radius:10px;box-sizing:border-box}' +
+      '.cb-lib{position:fixed;inset:0;z-index:2147483600;background:rgba(0,0,0,.72);display:flex;align-items:flex-end;justify-content:center;color:#fff;font-size:15px}' +
+      '.cb-libbox{width:min(600px,100%);max-height:94vh;overflow:auto;background:#1b2236;border-radius:16px 16px 0 0;padding:14px 14px calc(env(safe-area-inset-bottom,0px) + 16px);box-sizing:border-box;-webkit-overflow-scrolling:touch}' +
+      '.cb-libbox h3{margin:0 0 8px;font-size:18px;display:flex;justify-content:space-between;align-items:center;gap:8px}' +
+      '.cb-libbox label{display:block;font-size:13px;opacity:.85;margin:8px 0 3px}' +
+      '.cb-libbox input[type=text]{width:100%;box-sizing:border-box;font-size:16px;padding:9px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff}' +
+      '.cb-libbox button{font-size:15px;padding:9px 12px;border-radius:10px;border:0;background:#2563eb;color:#fff;font-weight:600}' +
+      '.cb-libbox button.sec{background:rgba(255,255,255,.16)}.cb-libbox button.sm{padding:7px 10px;font-size:14px}' +
+      '.cb-libbox .cb-opt{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0;font-size:14px}.cb-libbox .cb-opt label{display:flex;align-items:center;gap:6px;margin:0;opacity:1}' +
+      '.cb-lr{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid rgba(255,255,255,.12)}' +
+      '.cb-lr img{width:64px;height:84px;object-fit:cover;border-radius:6px;flex:0 0 auto;background:#fff}' +
+      '.cb-lc{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}.cb-lb{display:flex;flex-wrap:wrap;gap:6px}' +
+      '.cb-libst{margin:10px 0 4px;font-size:14px;min-height:20px}.cb-libst.ok{color:#86efac}.cb-libst.warn{color:#fca5a5}' +
+      '.cb-libst button{margin:6px 6px 0 0}' +
+      '#cbEd input,.cb-lib input{-webkit-user-select:text;user-select:text;touch-action:manipulation}' +
       '#cbTv{cursor:none}';
     document.head.appendChild(st);
   }
@@ -281,11 +300,45 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       for (var i = 2; i < a.length; i += 2) c.lineTo(a[i], a[i + 1]);
       c.stroke();
     } else if (s.k === 's') {
+      c.save(); c.translate(s.x, s.y); c.rotate((s.q || 0) * Math.PI / 2);
       c.lineWidth = 12 * k; c.beginPath();
-      if (s.s === 'ok') { c.strokeStyle = '#16a34a'; c.moveTo(s.x - 30 * k, s.y + 2 * k); c.lineTo(s.x - 8 * k, s.y + 26 * k); c.lineTo(s.x + 34 * k, s.y - 30 * k); }
-      else { c.strokeStyle = '#dc2626'; c.moveTo(s.x - 26 * k, s.y - 26 * k); c.lineTo(s.x + 26 * k, s.y + 26 * k); c.moveTo(s.x + 26 * k, s.y - 26 * k); c.lineTo(s.x - 26 * k, s.y + 26 * k); }
-      c.stroke();
+      if (s.s === 'ok') { c.strokeStyle = '#16a34a'; c.moveTo(-30 * k, 2 * k); c.lineTo(-8 * k, 26 * k); c.lineTo(34 * k, -30 * k); }
+      else { c.strokeStyle = '#dc2626'; c.moveTo(-26 * k, -26 * k); c.lineTo(26 * k, 26 * k); c.moveTo(26 * k, -26 * k); c.lineTo(-26 * k, 26 * k); }
+      c.stroke(); c.restore();
     }
+  }
+  /* Hình dụng cụ hiện trên tivi: bút (đỏ/xanh/lục), bút dạ tô, cục tẩy (kèm vòng tròn vùng đang xoá). Đầu bút / tâm vòng ở (x,y). S = cỡ hình (px), R = bán kính vùng tẩy (px) */
+  function drawTool(c, tool, x, y, S, R) {
+    c.save(); c.translate(x, y); c.lineJoin = 'round';
+    var lw = Math.max(2, S * 0.03);
+    if (tool === 'erase') {
+      c.beginPath(); c.arc(0, 0, Math.max(6, R), 0, Math.PI * 2);
+      c.fillStyle = 'rgba(255,255,255,.22)'; c.fill();
+      c.lineWidth = lw * 2.2; c.strokeStyle = 'rgba(15,23,42,.65)'; c.stroke();                                     // viền tối cho thấy rõ trên giấy trắng
+      c.lineWidth = lw; c.setLineDash([S * 0.08, S * 0.06]); c.strokeStyle = '#fff'; c.stroke(); c.setLineDash([]);
+      c.shadowColor = 'rgba(0,0,0,.5)'; c.shadowBlur = S * 0.08; c.shadowOffsetY = S * 0.03;
+      c.rotate(-0.35);
+      var bw = S * 0.46, bh = S * 0.30, y0 = -bh;               // cục tẩy: mép dưới chạm điểm đang xoá
+      c.fillStyle = '#f9a8d4'; c.fillRect(-bw / 2, y0 + bh * 0.38, bw, bh * 0.62);
+      c.shadowColor = 'transparent';
+      c.fillStyle = '#2563eb'; c.fillRect(-bw / 2, y0, bw, bh * 0.38);
+      c.lineWidth = lw; c.strokeStyle = '#fff'; c.strokeRect(-bw / 2, y0, bw, bh);
+    } else {
+      var hl = tool === 'hl', col = hl ? '#facc15' : (COL[tool] || COL.red), w = (hl ? 0.11 : 0.065) * S;
+      c.beginPath(); c.arc(0, 0, S * 0.045, 0, Math.PI * 2); c.fillStyle = hl ? 'rgba(250,204,21,.55)' : col; c.fill();   // chấm mực dưới đầu bút
+      c.shadowColor = 'rgba(0,0,0,.5)'; c.shadowBlur = S * 0.08; c.shadowOffsetY = S * 0.03;
+      c.rotate(0.5);                                             // bút nghiêng sang phải, đầu bút ở gốc toạ độ
+      c.lineWidth = lw; c.strokeStyle = '#fff';
+      c.beginPath();                                             // phần đầu (gỗ / mũi dạ)
+      if (hl) { c.moveTo(-w * 0.7, 0); c.lineTo(w * 0.7, 0); } else c.moveTo(0, 0);
+      c.lineTo(w, -0.2 * S); c.lineTo(-w, -0.2 * S); c.closePath();
+      c.fillStyle = '#f3e0c0'; c.fill(); c.stroke();
+      c.shadowColor = 'transparent';
+      if (!hl) { c.beginPath(); c.moveTo(0, 0); c.lineTo(-w * 0.38, -0.075 * S); c.lineTo(w * 0.38, -0.075 * S); c.closePath(); c.fillStyle = col; c.fill(); }
+      c.fillStyle = col; c.fillRect(-w, -0.86 * S, 2 * w, 0.66 * S); c.strokeRect(-w, -0.86 * S, 2 * w, 0.66 * S);   // thân bút
+      c.fillStyle = '#e5e7eb'; c.fillRect(-w, -0.95 * S, 2 * w, 0.09 * S); c.strokeRect(-w, -0.95 * S, 2 * w, 0.09 * S); // nắp
+    }
+    c.restore();
   }
   /* chia màn hình đều cho n bài (theo chiều màn hình: ngang → chia cột, dọc → chia hàng) */
   function layoutFor(n, W, H) {
@@ -312,7 +365,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var wrap = document.createElement('div'); wrap.className = 'cb-panes';
     var cv = document.createElement('canvas'); st.cv = cv;
     el.insertBefore(wrap, el.firstChild); el.insertBefore(cv, wrap.nextSibling);
-    var ctx = cv.getContext('2d'), ptrs = {}, g = null, pan = null, cur = null, erasing = null, lastTap = null, tvT = 0, chT = 0;
+    var ctx = cv.getContext('2d'), ptrs = {}, g = null, pan = null, cur = null, erasing = null, lastTap = null, tvT = 0, chT = 0, cuT = 0, cuP = null, cuTm = 0;
 
     function viewFor(pn, s, x, y) {
       var p = pn.p, r = pn.r; s = Math.max(1, Math.min(MAXZ, +s || 1));
@@ -343,6 +396,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var f = Math.min(pn.r.w / pn.p.w, pn.r.h / pn.p.h), k = f * Math.max(1, Math.min(MAXZ, s));
       setView(pn, s, (P[0] - (c[0] - pn.r.x - pn.r.w / 2) / k) / pn.p.w, (P[1] - (c[1] - pn.r.y - pn.r.h / 2) / k) / pn.p.h, false);
     }
+    function curPos(pn, P) {
+      if (!opt.onCursor) return; var n = Date.now();
+      if (n - cuT < 45) {                                  /* gửi bù vị trí cuối: tay dừng lại thì bút trên tivi cũng dừng đúng chỗ */
+        cuP = { pn: pn, P: P };
+        if (!cuTm) cuTm = setTimeout(function () { cuTm = 0; if (cuP) { var q = cuP; cuP = null; cuT = Date.now(); opt.onCursor(q.pn.p, q.P, st.tool); } }, 50);
+        return;
+      }
+      cuT = n; cuP = null; opt.onCursor(pn.p, P, st.tool);
+    }
+    function curOff(p) { if (opt.onCursor && p) { cuP = null; clearTimeout(cuTm); cuTm = 0; cuT = 0; opt.onCursor(p, null, st.tool); } }
     function liveChange(p) { if (!opt.onChange) return; var n = Date.now(); if (n - chT > 120) { chT = n; opt.onChange(p, false); } }
 
     function layout() {
@@ -359,7 +422,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       layout(); st.render();
     };
     st.set = function (ps) {
-      wrap.innerHTML = '';
+      st.cursor = null; wrap.innerHTML = '';
       st.panes = ps.map(function (p) {
         var d = document.createElement('div'); d.className = 'cb-pane';
         var bg = document.createElement('div'); bg.className = 'cb-pbg';
@@ -370,6 +433,17 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if (st.active >= st.panes.length) st.active = 0;
       st.size();
     };
+    function drawCur() {
+      var c = st.cursor, pn = null, i;
+      for (i = 0; i < st.panes.length; i++) if (st.panes[i].p && st.panes[i].p.id === c.id) { pn = st.panes[i]; break; }
+      if (!pn || !pn.p.img) return;
+      var q = geom(pn), r = pn.r, p = pn.p, u = Math.max(p.w, p.h) / 1000, f = Math.min(r.w / p.w, r.h / p.h);
+      var sx = r.x + r.w / 2 + (c.x - q.cx) * q.k, sy = r.y + r.h / 2 + (c.y - q.cy) * q.k;
+      var Sz = Math.max(70, Math.min(190, Math.min(r.w, r.h) * 0.22));
+      ctx.save(); ctx.setTransform(st.dpr, 0, 0, st.dpr, 0, 0);
+      drawTool(ctx, c.tool, sx, sy, Sz, 24 * u * f);        /* không cắt theo khung bài: bút ở sát mép vẫn thấy đủ */
+      ctx.restore();
+    }
     st.render = function () {
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
       var n = st.panes.length;
@@ -383,6 +457,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         p.strokes.forEach(function (s) { drawS(ctx, s, u); });
         ctx.restore();
       });
+      if (st.cursor) drawCur();
       if (n > 1) {
         ctx.setTransform(st.dpr, 0, 0, st.dpr, 0, 0); ctx.lineWidth = 2;
         st.panes.forEach(function (pn, i) {
@@ -417,6 +492,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       anchor(pn, toImg(pn, c), c, 2.5); flush(pn);
     }
     function cancelCur() {
+      if (cur || erasing) curOff(cur ? cur.pn.p : erasing.p);
       if (cur) {
         var i = cur.pn.p.strokes.indexOf(cur.s); if (i >= 0) cur.pn.p.strokes.splice(i, 1);
         var p = cur.pn.p; cur = null; st.render(); if (opt.onChange) opt.onChange(p, true);
@@ -444,8 +520,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if (t === 'hand') { startPan(pn, c, Date.now()); return; }
       var P = toImg(pn, c), f = r4(1 / geom(pn).s), p = pn.p;
       if (t === 'ok' || t === 'no') { p.strokes.push({ k: 's', s: t, x: Math.round(P[0]), y: Math.round(P[1]), f: f }); st.render(); if (opt.onChange) opt.onChange(p, true); return; }
-      if (t === 'erase') { erasing = pn; erase(pn, P); return; }
-      cur = { s: { k: 'p', c: t, a: [Math.round(P[0]), Math.round(P[1])], f: f }, pn: pn }; p.strokes.push(cur.s); st.render();
+      if (t === 'erase') { erasing = pn; erase(pn, P); curPos(pn, P); return; }
+      cur = { s: { k: 'p', c: t, a: [Math.round(P[0]), Math.round(P[1])], f: f }, pn: pn }; p.strokes.push(cur.s); st.render(); curPos(pn, P);
     });
     cv.addEventListener('pointermove', function (e) {
       var rec = ptrs[e.pointerId]; if (!rec) return;
@@ -456,9 +532,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if (pan) { movePan(c); return; }
       if (cur) {
         var P = toImg(cur.pn, c), a = cur.s.a, p = cur.pn.p, u = Math.max(p.w, p.h) / 1000, m = u * 1.5 / geom(cur.pn).s;
+        curPos(cur.pn, P);
         var dx = P[0] - a[a.length - 2], dy = P[1] - a[a.length - 1];
         if (dx * dx + dy * dy >= m * m) { a.push(Math.round(P[0]), Math.round(P[1])); st.render(); liveChange(p); }
-      } else if (erasing) erase(erasing, toImg(erasing, c));
+      } else if (erasing) { var EP = toImg(erasing, c); erase(erasing, EP); curPos(erasing, EP); }
     });
     function up(e) {
       var c = css(e); delete ptrs[e.pointerId];
@@ -475,7 +552,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           else lastTap = { t: now, x: c[0], y: c[1] };
         }
       }
-      if (cur || erasing) { var p2 = cur ? cur.pn.p : erasing.p; cur = null; erasing = null; if (opt.onChange) opt.onChange(p2, true); }
+      if (cur || erasing) { var p2 = cur ? cur.pn.p : erasing.p; cur = null; erasing = null; curOff(p2); if (opt.onChange) opt.onChange(p2, true); }
     }
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
     cv.addEventListener('wheel', function (e) {
@@ -502,18 +579,25 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var pr = link ? link.send(mk()) : Promise.resolve(false);
     pr.then(function () { q.busy = false; if (q.dirty) sendLatest(key, mk); });
   }
+  var curSt = {};
+  function sendCursor(p, P, tool) {
+    curSt[p.id] = P ? { x: Math.round(P[0]), y: Math.round(P[1]), tool: tool } : null;
+    sendLatest('c' + p.id, function () { var c = curSt[p.id]; return c ? { t: 'cur', id: p.id, x: c.x, y: c.y, tool: c.tool, on: 1 } : { t: 'cur', id: p.id, on: 0 }; });
+  }
   function sendStrokes(p) { sendLatest('s' + p.id, function () { return { t: 'strokes', id: p.id, s: p.strokes }; }); }
   function sendView(p) { sendLatest('v' + p.id, function () { return { t: 'view', id: p.id, v: p.view || null }; }); }
 
   /* ---------- dọn dẹp ---------- */
   function teardown() {
+    flushSave();
     timers.forEach(clearInterval); timers = [];
     if (link) { link.close(); link = null; }
     hostHide(false);
     try { if (wake) wake.release(); } catch (_) { } wake = null;
-    photos.forEach(function (p) { if (p.url) URL.revokeObjectURL(p.url); });
-    photos = []; S.shown = []; S.pick = []; S.multi = false; S.n = 0; S.hostSid = null; S.lastCtl = S.lastHost = 0; S.brokers = []; S.fatal = '';
-    stage = null; latestQ = {};
+    photos.forEach(function (p) { if (!p.blob && p.url) URL.revokeObjectURL(p.url); });
+    photos = photos.filter(function (p) { return p.blob; });          /* bài do chính điện thoại này chụp thì giữ lại, chỉ bỏ bài nhận từ nơi khác */
+    S.shown = []; S.pick = []; S.multi = false; S.offline = false; S.hostSid = null; S.lastCtl = S.lastHost = 0; S.brokers = []; S.fatal = '';
+    stage = null; latestQ = {}; curSt = {}; closeLib();
     var ed = document.getElementById('cbEd'); if (ed && ed.parentNode) ed.parentNode.removeChild(ed);
     try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () { }); } catch (_) { }
     document.documentElement.style.overflow = '';
@@ -530,7 +614,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     teardown(); S.view = 'lobby';
     root.innerHTML =
       '<h3 style="margin:4px 0 8px">📸 Chiếu bài học sinh</h3>' +
-      '<div class="note">Chụp bài học sinh bằng điện thoại → chạm chọn bài (hoặc chọn nhiều bài cùng lúc để so sánh) → hiện full màn hình tivi, có bút / dấu ✓ ✗ để nhận xét và sửa ngay.</div>' +
+      '<div class="note">Chụp bài học sinh bằng điện thoại → chạm chọn bài (hoặc chọn nhiều bài cùng lúc để so sánh) → hiện full màn hình tivi, có bút / dấu ✓ ✗ để nhận xét và sửa ngay. Bài chụp và nét chấm được tự lưu trong điện thoại.</div>' +
+      '<div id="cbSaved" class="cb-card cb-saved" style="display:none"></div>' +
       '<div class="cb-grid">' +
       '<div class="cb-card"><b>📺 Bước 1 — Trên TIVI / máy tính nối tivi</b>' +
       '<label class="note">Mật khẩu phòng (để trống = tự tạo mã ngẫu nhiên)</label>' +
@@ -540,9 +625,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       '<label class="note">Nhập mật khẩu / mã phòng hiện trên tivi</label>' +
       '<input type="text" id="cbCode" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="16" placeholder="Mã phòng">' +
       '<button type="button" id="cbJoin">📱 Vào phòng</button>' +
-      '<div class="note">Hoặc dùng camera điện thoại quét mã QR trên tivi — sẽ tự vào phòng.</div></div>' +
+      '<div class="note">Hoặc dùng camera điện thoại quét mã QR trên tivi — sẽ tự vào phòng.</div>' +
+      '<button type="button" class="sec" id="cbOffline">📝 Chấm bài không cần nối tivi</button></div>' +
       '</div><div id="cbMsg" class="note"></div>';
     if (note) msg(note);
+    renderSavedCard();
+    $('#cbOffline').onclick = openOffline;
     $('#cbHost').onclick = function () {
       var raw = $('#cbPw').value.trim(), pw = clean(raw);
       if (raw && pw.length < 4) return msg('Mật khẩu cần ít nhất 4 ký tự (chữ không dấu hoặc số).');
@@ -556,9 +644,32 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     $('#cbCode').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#cbJoin').click(); });
   }
 
+  function renderSavedCard() {
+    var e = $('#cbSaved'); if (!e) return;
+    var n = localCount();
+    if (!n) { e.style.display = 'none'; e.innerHTML = ''; return; }
+    e.style.display = '';
+    e.innerHTML = '<b>💾 Bài đã lưu trong điện thoại: ' + n + ' bài</b>' +
+      '<div class="note">Còn nguyên ảnh và nét chấm lần trước. Mở lại để chấm tiếp, hoặc xuất ngay ra ảnh / PDF.</div>' +
+      '<div class="bar"><button type="button" id="cbOpenSaved">✏ Mở lại &amp; chấm tiếp</button>' +
+      '<button type="button" class="sec" id="cbExpSaved">📤 Lưu / xuất PDF</button>' +
+      '<button type="button" class="ghost" id="cbWipe">🗑 Xoá hết (lớp mới)</button></div>';
+    $('#cbOpenSaved').onclick = openOffline;
+    $('#cbExpSaved').onclick = openLib;
+    var w = $('#cbWipe'), wt = 0;
+    w.onclick = function () {
+      if (!wt) { w.textContent = '🗑 Bấm lần nữa để xoá hết ' + n + ' bài'; wt = setTimeout(function () { wt = 0; w.textContent = '🗑 Xoá hết (lớp mới)'; }, 3500); return; }
+      clearTimeout(wt); wipeAll();
+    };
+  }
+  function openOffline() {
+    teardown(); S.view = 'ctl'; S.offline = true; code = '';
+    viewCtl();
+  }
   function onBrokers(st) { S.brokers = st; refreshStatus(); }
   function updatePill() {
     var e = $('#cbPill'); if (!e) return;
+    if (!link) { e.textContent = '💾 Chưa nối tivi'; e.style.background = 'rgba(37,99,235,.9)'; return; }
     var heard = S.lastHost && Date.now() - S.lastHost < 16000;
     e.textContent = heard ? (S.shown.length > 1 ? '📺 Đang chiếu ' + S.shown.length + ' bài' : S.shown.length ? '📺 Đang chiếu' : '🔌 Đã kết nối') : '⚠ Mất kết nối';
     e.style.background = heard ? 'rgba(22,163,74,.88)' : 'rgba(220,38,38,.92)';
@@ -574,6 +685,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       else if (okCount() === 0) setSt('⏳ Đang nối mạng trung gian...', 'info');
       else setSt('Phòng đã sẵn sàng — đang chờ điện thoại vào...', 'info');
     } else if (S.view === 'ctl') {
+      if (S.offline) { setSt('💾 Đang chấm bài, chưa nối tivi — bài tự lưu trong điện thoại. Muốn chiếu thì nhập mã phòng bên dưới.', 'info'); updatePill(); return; }
       var heard = S.lastHost && Date.now() - S.lastHost < 16000; updatePill();
       if (S.fatal) setSt('⚠ ' + S.fatal, 'warn');
       else if (heard) { if (!S.syncMsg) setSt('✅ Đã kết nối tivi', 'ok'); }
@@ -591,6 +703,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     viewHost();
     link = createLink('h', code, { onmsg: hostMsg, onbrokers: onBrokers, onfatal: onFatal });
     every(refreshStatus, 3000);
+    every(function () { if (tvStage && tvStage.cursor && Date.now() - tvStage.cursor.t > 4000) { tvStage.cursor = null; tvStage.render(); } }, 1000);
     try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { wake = w; }).catch(function () { }); } catch (_) { }
   }
   function viewHost() {
@@ -651,10 +764,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     } else if (h.t === 'strokes') {
       var q = findP(h.id); if (!q) return; q.strokes = h.s || [];
       if (S.shown.indexOf(q.id) >= 0 && tvStage) tvStage.render();
+    } else if (h.t === 'cur') {
+      if (!tvStage) return;
+      if (h.on) tvStage.cursor = { id: h.id, x: +h.x || 0, y: +h.y || 0, tool: h.tool, t: Date.now() };
+      else if (tvStage.cursor && tvStage.cursor.id === h.id) tvStage.cursor = null;
+      tvStage.render();
     } else if (h.t === 'del') {
       var x = findP(h.id); if (!x) return;
       if (x.url) URL.revokeObjectURL(x.url);
       photos = photos.filter(function (z) { return z !== x; });
+      if (tvStage && tvStage.cursor && tvStage.cursor.id === h.id) tvStage.cursor = null;
       var i = S.shown.indexOf(h.id); if (i >= 0) { S.shown.splice(i, 1); applyShown(); }
     }
   }
@@ -688,6 +807,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       refreshStatus();
     }
     every(beat, 2000); setTimeout(beat, 600);
+    every(function () {                                   /* giữ bút/tẩy hiện trên tivi khi tay đứng yên (tivi tự ẩn nếu im quá 4 giây) */
+      Object.keys(curSt).forEach(function (id) { var c = curSt[id]; if (c) sendLatest('c' + id, function () { var k = curSt[id]; return k ? { t: 'cur', id: id, x: k.x, y: k.y, tool: k.tool, on: 1 } : { t: 'cur', id: id, on: 0 }; }); });
+    }, 1500);
   }
   function startCtl(c) {
     teardown(); code = c; S.view = 'ctl';
@@ -735,21 +857,24 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
   function viewCtl() {
     root.innerHTML =
-      '<h3 style="margin:4px 0 8px">📱 Chiếu bài học sinh — phòng <span id="cbRoomTag"></span></h3>' +
-      '<div id="cbSt" class="status info">⏳ Đang nối mạng trung gian...</div>' +
-      '<div class="cb-chips" id="cbChips"></div>' +
+      (S.offline ? '<h3 style="margin:4px 0 8px">📝 Chấm bài — chưa nối tivi<span id="cbRoomTag"></span></h3>' : '<h3 style="margin:4px 0 8px">📱 Chiếu bài học sinh — phòng <span id="cbRoomTag"></span></h3>') +
+      '<div id="cbSt" class="status info">' + (S.offline ? '💾 Đang chấm bài, chưa nối tivi' : '⏳ Đang nối mạng trung gian...') + '</div>' +
+      '<div class="cb-chips" id="cbChips"></div><div class="cb-chips" id="cbSave"></div>' +
+      (S.offline ? '<div class="cb-conn"><input type="text" id="cbCode2" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="16" placeholder="Mã phòng trên tivi"><button type="button" id="cbConn">📺 Nối tivi</button></div>' : '') +
       '<div class="bar"><button type="button" id="cbSnap">📷 Chụp bài</button>' +
       '<button type="button" class="sec" id="cbPick">🖼 Chọn nhiều ảnh</button>' +
       '<button type="button" class="sec" id="cbMulti">🧩 Chiếu nhiều bài</button>' +
       '<button type="button" id="cbGo" style="display:none">▶ Chiếu</button>' +
       '<button type="button" class="sec" id="cbOff">⏹ Tắt chiếu</button>' +
-      '<button type="button" class="sec" id="cbRe">🔌 Kết nối lại</button>' +
+      '<button type="button" class="sec" id="cbLibBtn">📤 Lưu / xuất bài</button>' +
+      '<button type="button" class="sec" id="cbEnh"></button>' +
+      '<button type="button" class="sec" id="cbRe"' + (S.offline ? ' style="display:none"' : '') + '>🔌 Kết nối lại</button>' +
       '<button type="button" class="ghost" id="cbExit">⬅ Thoát</button></div>' +
       '<input type="file" id="cbF1" accept="image/*" capture="environment" hidden>' +
       '<input type="file" id="cbF2" accept="image/*" multiple hidden>' +
       '<div id="cbNone" class="note">Bấm <b>Chụp bài</b> để chụp từng bài (chụp nhiều lần để có nhiều bài). Sau đó <b>chạm vào ảnh nhỏ</b> bài nào thì bài đó hiện lên tivi. Muốn so sánh nhiều bài, bấm <b>Chiếu nhiều bài</b>, chạm chọn các bài rồi bấm <b>Chiếu</b>.</div>' +
       '<div id="cbThumbs" class="cb-thumbs"></div>';
-    $('#cbRoomTag').textContent = code;
+    $('#cbRoomTag').textContent = S.offline ? '' : code;
     buildEd();
     $('#cbSnap').onclick = function () { $('#cbF1').click(); };
     $('#cbPick').onclick = function () { $('#cbF2').click(); };
@@ -764,7 +889,17 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       photos.forEach(function (p) { p.sentAt = 0; }); startBeat(); setSt('Đang kết nối lại...', 'info');
     };
     $('#cbExit').onclick = function () { viewLobby(); };
-    renderThumbs();
+    $('#cbLibBtn').onclick = openLib;
+    var eb = $('#cbEnh');
+    function paintEnh() { eb.textContent = enhOn() ? '✨ Làm rõ ảnh: Bật' : '✨ Làm rõ ảnh: Tắt'; }
+    paintEnh();
+    eb.onclick = function () { try { localStorage.setItem(ENH_KEY, enhOn() ? '0' : '1'); } catch (_) { } paintEnh(); };
+    if (S.offline) {
+      var cn = function () { var c = clean($('#cbCode2').value); if (c.length < 4) return setSt('Nhập mã phòng trên tivi (ít nhất 4 ký tự).', 'warn'); startCtl(c); };
+      $('#cbConn').onclick = cn;
+      $('#cbCode2').addEventListener('keydown', function (e) { if (e.key === 'Enter') cn(); });
+    }
+    renderThumbs(); saveNote(); updatePill();
   }
 
   function buildEd() {
@@ -775,14 +910,15 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       '<div class="cb-pill" id="cbPill"></div>' +
       '<button type="button" class="cb-fab cb-fr" id="cbSwitchBtn" title="Chọn bài khác">🖼</button>' +
       '<div class="cb-panel" id="cbTb" style="display:none">' + tbHTML() + '</div>' +
-      '<div class="cb-sheet" id="cbSheet" style="display:none"><div class="cb-thumbs" id="cbThumbs2"></div>' +
+      '<div class="cb-sheet" id="cbSheet" style="display:none"><input type="text" id="cbName" class="cb-name" maxlength="40" autocomplete="off" placeholder="👤 Tên học sinh (bài đang chọn)"><div class="cb-thumbs" id="cbThumbs2"></div>' +
       '<div class="bar" style="justify-content:center"><button type="button" class="sec sm" id="cbSnap2">📷 Chụp thêm</button>' +
       '<button type="button" class="sec sm" id="cbMulti2">🧩 Nhiều bài: Tắt</button>' +
       '<button type="button" class="sec sm" id="cbOff2">⏹ Tắt chiếu</button>' +
       '<button type="button" class="sec sm" id="cbDel">🗑 Xoá bài</button>' +
+      '<button type="button" class="sec sm" id="cbLib2">📤 Lưu / xuất</button>' +
       '<button type="button" class="sm" id="cbBack">⬅ Về danh sách</button></div></div>';
     document.body.appendChild(ed);
-    stage = createStage(ed, { showActive: true, onChange: function (p) { sendStrokes(p); }, onView: function (p) { sendView(p); } });
+    stage = createStage(ed, { showActive: true, onChange: function (p) { sendStrokes(p); markDirty(p); }, onView: function (p) { sendView(p); markDirty(p); }, onCursor: function (p, P, tool) { sendCursor(p, P, tool); } });
     var tb = $('#cbTb');
     tb.addEventListener('click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
@@ -801,22 +937,24 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     $('#cbBack').onclick = function () { closeFull(); };
     $('#cbSnap2').onclick = function () { $('#cbF1').click(); };
     $('#cbMulti2').onclick = toggleMulti;
+    $('#cbLib2').onclick = openLib;
+    var nm = $('#cbName');
+    nm.oninput = function () { var p = stage && stage.activePhoto(); if (p) { p.student = nm.value.slice(0, 40); markDirty(p); } };
+    nm.onchange = function () { renderThumbs(); };
     $('#cbOff2').onclick = function () { S.shown = []; if (link) link.send({ t: 'show', ids: [] }); closeFull(); setSt('Đã tắt chiếu', 'info'); };
     var delBtn = $('#cbDel'), delT = 0;
     delBtn.onclick = function () {
       var p = stage.activePhoto(); if (!p) return;
       if (!delT) { delBtn.textContent = '🗑 Bấm lần nữa để xoá'; delT = setTimeout(function () { delT = 0; delBtn.textContent = '🗑 Xoá bài'; }, 3000); return; }
       clearTimeout(delT); delT = 0; delBtn.textContent = '🗑 Xoá bài';
-      if (link) link.send({ t: 'del', id: p.id });
-      if (p.url) URL.revokeObjectURL(p.url);
-      photos = photos.filter(function (z) { return z !== p; });
-      S.shown = S.shown.filter(function (id) { return id !== p.id; }); S.pick = S.pick.filter(function (id) { return id !== p.id; });
+      removePhoto(p);
       if (S.shown.length) project(S.shown); else { closeFull(); }
       renderThumbs();
     };
   }
   function showPanel(on) { var e = $('#cbTb'); if (e) e.style.display = on ? 'flex' : 'none'; }
-  function toggleSheet(on) { var e = $('#cbSheet'); if (e) e.style.display = on ? 'block' : 'none'; }
+  function syncName() { var n = $('#cbName'), p = stage && stage.activePhoto(); if (n) { n.value = p ? (p.student || '') : ''; n.disabled = !p; } }
+  function toggleSheet(on) { var e = $('#cbSheet'); if (e) e.style.display = on ? 'block' : 'none'; if (on) syncName(); }
   function openFull() {
     var ed = $('#cbEd'); if (!ed) return;
     ed.classList.add('on'); showPanel(false); toggleSheet(false);
@@ -833,7 +971,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     refreshStage();
     if (link) link.send({ t: 'show', ids: S.shown });
     renderThumbs(); updatePill();
-    setSt('📺 Đang chiếu ' + (S.shown.length > 1 ? S.shown.length + ' bài' : (findP(S.shown[0]) || {}).label || ''), 'ok');
+    if (!S.offline) setSt('📺 Đang chiếu ' + (S.shown.length > 1 ? S.shown.length + ' bài' : (findP(S.shown[0]) || {}).label || ''), 'ok');
   }
   function toggleMulti() {
     S.multi = !S.multi; S.pick = [];
@@ -860,7 +998,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var b = document.createElement('button'), idx = chosen.indexOf(p.id);
       b.type = 'button'; b.className = 'cb-th' + (idx >= 0 ? ' sel' : '');
       b.innerHTML = '<img alt=""><span></span>' + (S.shown.indexOf(p.id) >= 0 ? '<i>📺</i>' : '') + (idx >= 0 && chosen.length > 1 ? '<em>' + (idx + 1) + '</em>' : '');
-      b.querySelector('img').src = p.url; b.querySelector('span').textContent = p.label;
+      b.querySelector('img').src = p.url; b.querySelector('span').textContent = p.student ? p.student : p.label;
       b.onclick = function () { tapThumb(p.id, inFull); };
       box.appendChild(b);
     });
@@ -873,19 +1011,233 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var go = $('#cbGo'); if (go) { go.style.display = (S.multi && S.pick.length) ? '' : 'none'; go.textContent = '▶ Chiếu ' + S.pick.length + ' bài'; }
   }
 
+
+  /* ================= (1) TỰ LƯU & KHÔI PHỤC: IndexedDB trong điện thoại ================= */
+  var DBP = null, dirty = {}, saveT = 0, saveFail = false;
+  function dbOpen() {
+    if (DBP) return DBP;
+    DBP = new Promise(function (res) {
+      try {
+        var rq = indexedDB.open('tuan-chieubai', 1);
+        rq.onupgradeneeded = function () {
+          var d = rq.result;
+          if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos', { keyPath: 'id' });
+          if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'k' });
+        };
+        rq.onsuccess = function () { res(rq.result); };
+        rq.onerror = rq.onblocked = function () { res(null); };
+      } catch (e) { res(null); }
+    });
+    return DBP;
+  }
+  /* fn(tx) chạy trong 1 giao dịch; trả về giá trị fn (hoặc true), lỗi → null */
+  function dbTx(stores, mode, fn) {
+    return dbOpen().then(function (db) {
+      if (!db) return null;
+      return new Promise(function (res) {
+        try {
+          var tx = db.transaction(stores, mode), ret = fn(tx);
+          tx.oncomplete = function () { res(ret === undefined ? true : ret); };
+          tx.onerror = tx.onabort = function () { res(null); };
+        } catch (e) { res(null); }
+      });
+    });
+  }
+  function localCount() { return photos.filter(function (p) { return p.blob; }).length; }
+  function saveNote(ok) {
+    if (ok === false) saveFail = true; else if (ok === true) saveFail = false;
+    var e = $('#cbSave'); if (!e) return;
+    e.textContent = saveFail ? '⚠ Không lưu được vào điện thoại (bộ nhớ đầy hoặc trình duyệt chặn). Hãy xuất PDF để giữ bài.'
+      : '💾 Tự lưu trong điện thoại: ' + localCount() + ' bài (mở lại vẫn còn cả nét chấm)';
+  }
+  function markDirty(p) {
+    if (!p || !p.blob) return;
+    dirty[p.id] = p; clearTimeout(saveT); saveT = setTimeout(flushSave, 700);
+    var e = $('#cbSave'); if (e && !saveFail) e.textContent = '💾 Đang lưu...';
+  }
+  function flushSave() {
+    clearTimeout(saveT); saveT = 0;
+    var ids = Object.keys(dirty); if (!ids.length) return Promise.resolve();
+    var recs = ids.map(function (k) { return dirty[k]; }).filter(function (p) { return photos.indexOf(p) >= 0; }).map(function (p) {
+      return { id: p.id, label: p.label, student: p.student || '', w: p.w, h: p.h, ver: p.ver, strokes: p.strokes, view: p.view || null, bytes: p.bytes, ord: p.ord || 0 };
+    });
+    dirty = {};
+    return dbTx(['photos', 'meta'], 'readwrite', function (tx) {
+      var os = tx.objectStore('photos'); recs.forEach(function (r) { os.put(r); });
+      tx.objectStore('meta').put({ k: 'n', v: S.n });
+    }).then(function (ok) { saveNote(!!ok); });
+  }
+  function dbDelPhoto(id) {
+    delete dirty[id];
+    return dbTx(['photos', 'meta'], 'readwrite', function (tx) { tx.objectStore('photos').delete(id); tx.objectStore('meta').put({ k: 'n', v: S.n }); });
+  }
+  function loadRec(r) {
+    return new Promise(function (res) {
+      if (!r || !(r.bytes || r.blob) || findP(r.id)) return res();
+      var bl = r.blob || new Blob([r.bytes], { type: 'image/jpeg' });
+      var p = { id: r.id, label: r.label || 'Bài', student: r.student || '', blob: bl, w: r.w, h: r.h, ver: r.ver || 1, strokes: r.strokes || [], view: r.view || null, ord: r.ord || 0 };
+      p.url = URL.createObjectURL(bl);
+      var im = new Image();
+      im.onload = function () {
+        bl.arrayBuffer().then(function (ab) {
+          p.bytes = new Uint8Array(ab); p.img = im;
+          if (!findP(p.id)) photos.push(p);
+          res();
+        }, function () { URL.revokeObjectURL(p.url); res(); });
+      };
+      im.onerror = function () { URL.revokeObjectURL(p.url); res(); };
+      im.src = p.url;
+    });
+  }
+  function restore() {
+    return dbTx(['photos', 'meta'], 'readonly', function (tx) {
+      return { a: tx.objectStore('photos').getAll(), b: tx.objectStore('meta').get('n') };
+    }).then(function (r) {
+      if (!r) { return; }
+      var recs = (r.a.result || []).slice(), n0 = r.b.result ? +r.b.result.v || 0 : 0;
+      return recs.reduce(function (pr, rec) { return pr.then(function () { return loadRec(rec); }); }, Promise.resolve()).then(function () {
+        photos.sort(function (a, b) { return (a.ord || 0) - (b.ord || 0); });
+        S.n = Math.max(S.n, n0, localCount());
+        renderThumbs(); renderSavedCard(); saveNote(true);
+      });
+    }).catch(function () { });
+  }
+  function wipeAll() {
+    photos.forEach(function (p) { if (p.blob && p.url) URL.revokeObjectURL(p.url); });
+    photos = photos.filter(function (p) { return !p.blob; });
+    S.shown = []; S.pick = []; S.n = 0; dirty = {};
+    if (link) link.send({ t: 'show', ids: [] });
+    return dbTx(['photos', 'meta'], 'readwrite', function (tx) { tx.objectStore('photos').clear(); tx.objectStore('meta').put({ k: 'n', v: 0 }); }).then(function () {
+      renderThumbs(); renderSavedCard(); saveNote(true);
+    });
+  }
+  function removePhoto(p) {
+    if (link) link.send({ t: 'del', id: p.id });
+    if (p.url) URL.revokeObjectURL(p.url);
+    photos = photos.filter(function (z) { return z !== p; });
+    S.shown = S.shown.filter(function (id) { return id !== p.id; }); S.pick = S.pick.filter(function (id) { return id !== p.id; });
+    delete curSt[p.id]; dbDelPhoto(p.id).then(function () { saveNote(true); });
+    renderThumbs(); renderSavedCard();
+  }
+
+  /* ================= (7) ẢNH CHỤP RÕ HƠN: cắt phần thừa + làm sáng giấy + tăng tương phản ================= */
+  var ENH_KEY = 'cbEnh';
+  function enhOn() { try { return localStorage.getItem(ENH_KEY) !== '0'; } catch (_) { return true; } }
+
+  /* tìm khung tờ giấy trong ảnh nhỏ (RGBA, w×h) → {x0,y0,x1,y1} theo px ảnh nhỏ, hoặc null nếu không chắc */
+  function detectPage(d, w, h) {
+    var n = w * h, g = new Uint8Array(n), hist = new Array(256), i, t;
+    for (t = 0; t < 256; t++) hist[t] = 0;
+    for (i = 0; i < n; i++) { var v = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8; g[i] = v; hist[v]++; }
+    var sum = 0, sumB = 0, wB = 0, best = -1, thr = 128;
+    for (t = 0; t < 256; t++) sum += t * hist[t];
+    for (t = 0; t < 256; t++) {
+      wB += hist[t]; if (!wB) continue;
+      var wF = n - wB; if (!wF) break;
+      sumB += t * hist[t];
+      var mB = sumB / wB, mF = (sum - sumB) / wF, bt = wB * wF * (mB - mF) * (mB - mF);
+      if (bt > best) { best = bt; thr = t; }
+    }
+    var cB = 0, sB = 0; for (t = thr + 1; t < 256; t++) { cB += hist[t]; sB += t * hist[t]; }
+    if (!cB || sB / cB < 105 || cB / n < 0.2) return null;               // ảnh quá tối / không có mảng sáng đủ lớn
+    function longest(arr, th, gap) {
+      var bst = null, s0 = -1, l = -1, k, m = arr.length;
+      for (k = 0; k < m; k++) {
+        if (arr[k] >= th) { if (s0 < 0) s0 = k; l = k; }
+        else if (s0 >= 0 && k - l > gap) { if (!bst || l - s0 > bst[1] - bst[0]) bst = [s0, l]; s0 = -1; }
+      }
+      if (s0 >= 0 && (!bst || l - s0 > bst[1] - bst[0])) bst = [s0, l];
+      return bst;
+    }
+    var rows = new Float32Array(h), cols = new Float32Array(w), x, y;
+    for (y = 0; y < h; y++) { var c1 = 0; for (x = 0; x < w; x++) if (g[y * w + x] > thr) c1++; rows[y] = c1 / w; }
+    var rr = longest(rows, 0.2, Math.round(h * 0.04)); if (!rr) return null;
+    var rh = rr[1] - rr[0] + 1;
+    for (x = 0; x < w; x++) { var c2 = 0; for (y = rr[0]; y <= rr[1]; y++) if (g[y * w + x] > thr) c2++; cols[x] = c2 / rh; }
+    var cc = longest(cols, 0.2, Math.round(w * 0.04)); if (!cc) return null;
+    var mx = Math.round(w * 0.02), my = Math.round(h * 0.02);
+    var x0 = Math.max(0, cc[0] - mx), x1 = Math.min(w, cc[1] + 1 + mx), y0 = Math.max(0, rr[0] - my), y1 = Math.min(h, rr[1] + 1 + my);
+    var area = (x1 - x0) * (y1 - y0) / n;
+    if (area < 0.3 || area > 0.94) return null;                            // cắt quá nhiều (nghi sai) hoặc chẳng cắt được gì
+    return { x0: x0, y0: y0, x1: x1, y1: y1 };
+  }
+
+  /* làm sáng giấy + tăng tương phản, sửa ánh sáng không đều / bóng đổ / ngả màu (sửa trực tiếp d = RGBA) */
+  function enhancePixels(d, w, h) {
+    var cs = 16, gw = Math.ceil(w / cs), gh = Math.ceil(h / cs), N = gw * gh, B = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
+    var gx, gy, x, y, ch, i;
+    for (gy = 0; gy < gh; gy++) for (gx = 0; gx < gw; gx++) {      // nền giấy mỗi ô = trung bình nửa sáng nhất (bỏ qua nét mực)
+      var xa = gx * cs, xb = Math.min(w, xa + cs), ya = gy * cs, yb = Math.min(h, ya + cs), tot = 0, cnt = 0;
+      for (y = ya; y < yb; y += 2) for (x = xa; x < xb; x += 2) { i = (y * w + x) * 4; tot += (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8; cnt++; }
+      var mean = tot / cnt, r = 0, g2 = 0, b = 0, k = 0;
+      for (y = ya; y < yb; y += 2) for (x = xa; x < xb; x += 2) {
+        i = (y * w + x) * 4;
+        if (((d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8) >= mean) { r += d[i]; g2 += d[i + 1]; b += d[i + 2]; k++; }
+      }
+      k = k || 1; var o = gy * gw + gx; B[0][o] = r / k; B[1][o] = g2 / k; B[2][o] = b / k;
+    }
+    for (ch = 0; ch < 3; ch++) {                                   // nở (max 3×3) để ô toàn nét đậm lấy nền ô bên cạnh, rồi làm mịn
+      var src = B[ch], mx = new Float32Array(N), sm = new Float32Array(N), pass;
+      for (gy = 0; gy < gh; gy++) for (gx = 0; gx < gw; gx++) {
+        var m = 0; for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var yy = gy + dy, xx = gx + dx; if (yy >= 0 && yy < gh && xx >= 0 && xx < gw) { var vv = src[yy * gw + xx]; if (vv > m) m = vv; } }
+        mx[gy * gw + gx] = m;
+      }
+      for (pass = 0; pass < 2; pass++) {
+        for (gy = 0; gy < gh; gy++) for (gx = 0; gx < gw; gx++) {
+          var s2 = 0, c3 = 0; for (var ey = -1; ey <= 1; ey++) for (var ex = -1; ex <= 1; ex++) { var y2 = gy + ey, x2 = gx + ex; if (y2 >= 0 && y2 < gh && x2 >= 0 && x2 < gw) { s2 += mx[y2 * gw + x2]; c3++; } }
+          sm[gy * gw + gx] = s2 / c3;
+        }
+        var tmp = mx; mx = sm; sm = tmp;
+      }
+      B[ch] = mx;
+    }
+    var fl = [0, 0, 0];                                             // sàn nền = 70% mức giấy (phân vị 80): bóng đổ nhẹ được sửa, còn mép bàn tối thì KHÔNG bị "làm trắng"
+    for (ch = 0; ch < 3; ch++) { var sorted = Array.prototype.slice.call(B[ch]).sort(function (a, b) { return a - b; }); fl[ch] = Math.max(40, 0.7 * sorted[Math.min(N - 1, Math.floor(N * 0.8))]); }
+    var lut = new Uint8Array(256);                                  // đường cong: giấy → trắng tinh, mực / bút chì đậm hơn
+    for (i = 0; i < 256; i++) { var yv = Math.max(0, Math.min(1, (i / 255 - 0.10) / 0.85)); lut[i] = Math.round(255 * Math.pow(yv, 1.35)); }
+    var xi = new Int32Array(w), xf = new Float32Array(w);
+    for (x = 0; x < w; x++) { var fx = Math.max(0, Math.min(gw - 1, (x + 0.5) / cs - 0.5)); xi[x] = Math.min(gw - 2 < 0 ? 0 : gw - 2, Math.floor(fx)); xf[x] = gw > 1 ? fx - xi[x] : 0; }
+    for (y = 0; y < h; y++) {
+      var fy = Math.max(0, Math.min(gh - 1, (y + 0.5) / cs - 0.5)), yi = Math.min(gh - 2 < 0 ? 0 : gh - 2, Math.floor(fy)), yf = gh > 1 ? fy - yi : 0, y1i = gh > 1 ? yi + 1 : yi;
+      for (x = 0; x < w; x++) {
+        var a0 = yi * gw + xi[x], a1 = a0 + (gw > 1 ? 1 : 0), b0 = y1i * gw + xi[x], b1 = b0 + (gw > 1 ? 1 : 0), u = xf[x];
+        i = (y * w + x) * 4;
+        for (ch = 0; ch < 3; ch++) {
+          var Bc = B[ch], top = Bc[a0] + (Bc[a1] - Bc[a0]) * u, bot = Bc[b0] + (Bc[b1] - Bc[b0]) * u, bg = top + (bot - top) * yf;
+          if (bg < fl[ch]) bg = fl[ch];
+          var v = d[i + ch] / (bg * 0.93); if (v > 1) v = 1;
+          d[i + ch] = lut[(v * 255 + 0.5) | 0];
+        }
+      }
+    }
+  }
+  window.CBImg = { detectPage: detectPage, enhancePixels: enhancePixels };
+
+  function findPage(im, nw, nh) {
+    var m = Math.min(1, 320 / Math.max(nw, nh)), w = Math.max(8, Math.round(nw * m)), h = Math.max(8, Math.round(nh * m));
+    var c = document.createElement('canvas'); c.width = w; c.height = h;
+    var x = c.getContext('2d'); x.drawImage(im, 0, 0, w, h);
+    var b = detectPage(x.getImageData(0, 0, w, h).data, w, h); if (!b) return null;
+    var kx = nw / w, ky = nh / h;
+    return { x: Math.round(b.x0 * kx), y: Math.round(b.y0 * ky), w: Math.round((b.x1 - b.x0) * kx), h: Math.round((b.y1 - b.y0) * ky) };
+  }
+
   /* ---------- xử lý ảnh ---------- */
   function prep(file) {
     return new Promise(function (res, rej) {
       var url = URL.createObjectURL(file), im = new Image();
       im.onload = function () {
-        var k = Math.min(1, MAXPX / Math.max(im.naturalWidth, im.naturalHeight));
-        var w = Math.round(im.naturalWidth * k), h = Math.round(im.naturalHeight * k);
+        var nw = im.naturalWidth, nh = im.naturalHeight, sx = 0, sy = 0, sw = nw, sh = nh, enh = enhOn();
+        if (enh) { try { var bx = findPage(im, nw, nh); if (bx) { sx = bx.x; sy = bx.y; sw = bx.w; sh = bx.h; } } catch (_) { sx = sy = 0; sw = nw; sh = nh; } }
+        var k = Math.min(1, MAXPX / Math.max(sw, sh));
+        var w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
         var c = document.createElement('canvas'); c.width = w; c.height = h;
-        c.getContext('2d').drawImage(im, 0, 0, w, h); URL.revokeObjectURL(url);
+        var cx = c.getContext('2d'); cx.drawImage(im, sx, sy, sw, sh, 0, 0, w, h); URL.revokeObjectURL(url);
+        if (enh) { try { var id = cx.getImageData(0, 0, w, h); enhancePixels(id.data, w, h); cx.putImageData(id, 0, 0); } catch (_) { cx.drawImage(im, sx, sy, sw, sh, 0, 0, w, h); } }
         c.toBlob(function (b) {
           if (!b) return rej(new Error('blob'));
           b.arrayBuffer().then(function (ab) { res({ blob: b, bytes: new Uint8Array(ab), w: w, h: h }); }, rej);
-        }, 'image/jpeg', 0.8);
+        }, 'image/jpeg', enh ? 0.86 : 0.8);
       };
       im.onerror = function () { URL.revokeObjectURL(url); rej(new Error('img')); };
       im.src = url;
@@ -895,12 +1247,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var arr = [].slice.call(files);
     (function next() {
       var f = arr.shift(); if (!f) return;
+      if (enhOn()) setSt('⏳ Đang cắt & làm rõ ảnh...', 'info');
       prep(f).then(function (r) {
-        var p = { id: uid(), label: 'Bài ' + (++S.n), blob: r.blob, bytes: r.bytes, w: r.w, h: r.h, ver: 1, strokes: [] };
+        var p = { id: uid(), label: 'Bài ' + (++S.n), student: '', blob: r.blob, bytes: r.bytes, w: r.w, h: r.h, ver: 1, strokes: [], ord: Date.now() };
         p.url = URL.createObjectURL(r.blob);
         var im = new Image();
         im.onload = function () {
-          p.img = im; photos.push(p); renderThumbs();
+          p.img = im; photos.push(p); renderThumbs(); markDirty(p); renderSavedCard();
           if (S.lastHost && link) sendPhoto(p);
           setSt('Đã thêm ' + p.label + ' — chạm vào ảnh nhỏ để chiếu lên tivi', 'ok'); next();
         };
@@ -913,7 +1266,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var x = c.getContext('2d'); x.translate(c.width, 0); x.rotate(Math.PI / 2); x.drawImage(p.img, 0, 0);
     var H = p.h;
     p.strokes.forEach(function (s) {
-      if (s.k === 's') { var nx = H - s.y, ny = s.x; s.x = nx; s.y = ny; }
+      if (s.k === 's') { var nx = H - s.y, ny = s.x; s.x = nx; s.y = ny; s.q = ((s.q || 0) + 1) & 3; }
       else for (var i = 0; i < s.a.length; i += 2) { var ax = H - s.a[i + 1], ay = s.a[i]; s.a[i] = ax; s.a[i + 1] = ay; }
     });
     c.toBlob(function (b) {
@@ -922,10 +1275,201 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         if (p.url) URL.revokeObjectURL(p.url);
         p.blob = b; p.bytes = new Uint8Array(ab); p.w = c.width; p.h = c.height; p.ver++; p.sentAt = 0; p.view = null; p.url = URL.createObjectURL(b);
         var im = new Image();
-        im.onload = function () { p.img = im; if (S.shown.indexOf(p.id) >= 0) refreshStage(); renderThumbs(); if (S.lastHost && link) sendPhoto(p); };
+        im.onload = function () { p.img = im; markDirty(p); if (S.shown.indexOf(p.id) >= 0) refreshStage(); renderThumbs(); if (S.lastHost && link) sendPhoto(p); };
         im.src = p.url;
       });
     }, 'image/jpeg', 0.8);
+  }
+
+
+  /* ================= (2) LƯU ẢNH ĐÃ CHẤM · GỘP CẢ LỚP THÀNH 1 PDF · GỬI ZALO ================= */
+  var CLS_KEY = 'cbClass', HDR_KEY = 'cbHdr';
+  function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (_) { return d; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) { } }
+  function pad2(n) { return ('0' + n).slice(-2); }
+  function dateStr(sep) { var d = new Date(); return pad2(d.getDate()) + sep + pad2(d.getMonth() + 1) + sep + d.getFullYear(); }
+  function safeName(t) { return String(t || '').replace(/[\\\/:*?"<>|\u0000-\u001f]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 60); }
+  function nameOf(p) { return ((p.student || '').trim()) || p.label; }
+  function seq(arr, fn) { return arr.reduce(function (pr, x, i) { return pr.then(function () { return fn(x, i); }); }, Promise.resolve()); }
+  function tick() { return new Promise(function (r) { setTimeout(r, 16); }); }
+  function cvBlob(c, type, q) { return new Promise(function (res) { c.toBlob(res, type, q); }); }
+  function saveBlob(b, name) {
+    var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); if (a.parentNode) a.parentNode.removeChild(a); }, 5000);
+  }
+  function canShareFiles() {
+    try {
+      if (!navigator.share || !navigator.canShare || typeof File === 'undefined') return false;
+      return navigator.canShare({ files: [new File([new Blob(['x'], { type: 'application/pdf' })], 'a.pdf', { type: 'application/pdf' })] });
+    } catch (_) { return false; }
+  }
+
+  /* vẽ bài đã chấm (ảnh + toàn bộ nét) ra canvas, có thanh tên học sinh phía trên */
+  function renderAnnotated(p, header, cls) {
+    var big = Math.max(p.w, p.h), u = big / 1000, bh = header ? Math.round(Math.max(56, big * 0.05)) : 0;
+    var c = document.createElement('canvas'); c.width = p.w; c.height = p.h + bh;
+    var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    if (bh) {
+      x.fillStyle = '#eef2ff'; x.fillRect(0, 0, c.width, bh);
+      x.fillStyle = '#c7d2fe'; x.fillRect(0, bh - 2, c.width, 2);
+      var fam = '"Inter","Segoe UI",Roboto,Arial,sans-serif', right = (cls ? cls + '  ·  ' : '') + dateStr('/');
+      var fs = Math.round(bh * 0.52), nm = nameOf(p);
+      x.textBaseline = 'middle'; x.fillStyle = '#111827';
+      x.font = '700 ' + fs + 'px ' + fam;
+      while (fs > 12 && x.measureText(nm).width > c.width * 0.62) { fs -= 2; x.font = '700 ' + fs + 'px ' + fam; }
+      x.textAlign = 'left'; x.fillText(nm, Math.round(bh * 0.3), bh / 2);
+      var fs2 = Math.round(bh * 0.32); x.font = '500 ' + fs2 + 'px ' + fam;
+      while (fs2 > 10 && x.measureText(right).width > c.width * 0.34) { fs2 -= 2; x.font = '500 ' + fs2 + 'px ' + fam; }
+      x.fillStyle = '#4b5563'; x.textAlign = 'right'; x.fillText(right, c.width - Math.round(bh * 0.3), bh / 2);
+    }
+    x.save(); x.translate(0, bh); x.drawImage(p.img, 0, 0, p.w, p.h);
+    p.strokes.forEach(function (s) { drawS(x, s, u); });
+    x.restore();
+    return c;
+  }
+  function makePdf(list, header, cls, title, onPage) {
+    var J = (window.jspdf || {}).jsPDF;
+    if (!J) return Promise.reject(new Error('nopdf'));
+    var doc = null;
+    return seq(list, function (p, i) {
+      if (onPage) onPage(i + 1, list.length);
+      return tick().then(function () {
+        var cv = renderAnnotated(p, header, cls), w = cv.width, h = cv.height, land = w > h, pw = land ? 297 : 210, ph = Math.round(pw * h / w * 100) / 100, o = land ? 'l' : 'p';
+        if (!doc) doc = new J({ unit: 'mm', format: [pw, ph], orientation: o, compress: true }); else doc.addPage([pw, ph], o);
+        doc.addImage(cv.toDataURL('image/jpeg', 0.88), 'JPEG', 0, 0, pw, ph);
+        cv.width = cv.height = 0;
+      });
+    }).then(function () {
+      try { doc.setProperties({ title: title }); } catch (_) { }
+      return doc.output('blob');
+    });
+  }
+
+  var lib = null;
+  function closeLib() { if (lib && lib.el && lib.el.parentNode) lib.el.parentNode.removeChild(lib.el); lib = null; }
+  function openLib() {
+    closeLib();
+    var list = function () { return photos.filter(function (p) { return p.blob && p.img; }); };
+    var host = document.fullscreenElement || document.body;
+    var m = document.createElement('div'); m.className = 'cb-lib'; m.id = 'cbLib';
+    var share = canShareFiles();
+    m.innerHTML =
+      '<div class="cb-libbox"><h3><span>📤 Lưu &amp; xuất bài đã chấm</span><button type="button" class="sec sm" id="cbLibX">✕ Đóng</button></h3>' +
+      '<label>Tên lớp / bài kiểm tra (in lên đầu mỗi trang, đặt tên file)</label><input type="text" id="cbCls" maxlength="40" placeholder="Ví dụ: 8A — Kiểm tra 15 phút">' +
+      '<div class="cb-opt"><label><input type="checkbox" id="cbHdr"> Ghi tên học sinh lên đầu trang</label>' +
+      (share ? '<label><input type="radio" name="cbMode" value="share" checked> Gửi qua Zalo / ứng dụng khác</label><label><input type="radio" name="cbMode" value="save"> Tải về máy</label>' : '<span>File sẽ được tải về máy (trình duyệt này không hỗ trợ gửi trực tiếp).</span>') + '</div>' +
+      '<div class="bar" style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" id="cbAllPdf">📄 Gộp cả lớp thành 1 PDF</button><button type="button" class="sec" id="cbAllZip">📦 Tất cả ảnh (ZIP)</button></div>' +
+      '<div class="cb-libst" id="cbLibSt"></div><div id="cbLibList"></div></div>';
+    host.appendChild(m);
+    lib = { el: m, busy: false, share: share };
+    var cls = m.querySelector('#cbCls'), hdr = m.querySelector('#cbHdr'), st = m.querySelector('#cbLibSt'), box = m.querySelector('#cbLibList');
+    cls.value = lsGet(CLS_KEY, ''); hdr.checked = lsGet(HDR_KEY, '1') !== '0';
+    cls.oninput = function () { lsSet(CLS_KEY, cls.value); };
+    hdr.onchange = function () { lsSet(HDR_KEY, hdr.checked ? '1' : '0'); };
+    m.querySelector('#cbLibX').onclick = closeLib;
+    m.addEventListener('click', function (e) { if (e.target === m) closeLib(); });
+
+    function libSt(t, c) { st.className = 'cb-libst ' + (c || ''); st.textContent = t; }
+    function mode() { var r = m.querySelector('input[name=cbMode]:checked'); return r ? r.value : 'save'; }
+    function clsName() { return safeName(cls.value); }
+    function pending(file, blob, name) {
+      st.className = 'cb-libst ok'; st.textContent = '✅ Đã tạo xong: ' + name;
+      var b1 = document.createElement('button'); b1.type = 'button'; b1.textContent = '📤 Chạm để gửi';
+      var b2 = document.createElement('button'); b2.type = 'button'; b2.className = 'sec'; b2.textContent = '💾 Tải về máy';
+      b1.onclick = function () {
+        navigator.share({ files: [file], title: name }).then(function () { libSt('✅ Đã gửi: ' + name, 'ok'); }).catch(function (e) {
+          if (e && e.name === 'AbortError') return libSt('Đã huỷ gửi', '');
+          saveBlob(blob, name); libSt('Không mở được cửa sổ gửi — đã tải về máy: ' + name, 'warn');
+        });
+      };
+      b2.onclick = function () { saveBlob(blob, name); libSt('✅ Đã tải về: ' + name, 'ok'); };
+      st.appendChild(document.createElement('br')); st.appendChild(b1); st.appendChild(b2);
+    }
+    function deliver(blob, name, mime) {
+      var file = null; try { file = new File([blob], name, { type: mime }); } catch (_) { }
+      if (share && mode() === 'share' && file && navigator.canShare && navigator.canShare({ files: [file] })) {
+        return navigator.share({ files: [file], title: name }).then(function () { libSt('✅ Đã gửi: ' + name, 'ok'); }).catch(function (e) {
+          if (e && e.name === 'AbortError') return libSt('Đã huỷ gửi', '');
+          pending(file, blob, name);                   // hết "thao tác bấm" do tạo file lâu → cho bấm gửi lại
+        });
+      }
+      saveBlob(blob, name); libSt('✅ Đã tải về: ' + name + ' (xem trong thư mục Tải xuống)', 'ok');
+      return Promise.resolve();
+    }
+    function run(fn) {
+      if (lib.busy) return;
+      lib.busy = true;
+      Promise.resolve().then(fn).catch(function (e) {
+        libSt(e && e.message === 'nopdf' ? '⚠ Chưa tải được thư viện PDF (cần internet lần đầu). Thử lại sau.' : '⚠ Có lỗi khi tạo file. Hãy thử lại (có thể máy hết bộ nhớ — thử xuất ít bài hơn).', 'warn');
+      }).then(function () { lib.busy = false; });
+    }
+    function fileBase(p) { var n = safeName(nameOf(p)) || 'Bai', c = clsName(); return c ? n + ' - ' + c : n; }
+
+    function oneImg(p) {
+      run(function () {
+        libSt('⏳ Đang tạo ảnh...', '');
+        return tick().then(function () { return cvBlob(renderAnnotated(p, hdr.checked, clsName()), 'image/jpeg', 0.9); }).then(function (b) {
+          if (!b) throw new Error('blob'); return deliver(b, fileBase(p) + '.jpg', 'image/jpeg');
+        });
+      });
+    }
+    function onePdf(p) {
+      run(function () {
+        libSt('⏳ Đang tạo PDF...', '');
+        return makePdf([p], hdr.checked, clsName(), fileBase(p)).then(function (b) { return deliver(b, fileBase(p) + '.pdf', 'application/pdf'); });
+      });
+    }
+    m.querySelector('#cbAllPdf').onclick = function () {
+      var ps = list(); if (!ps.length) return libSt('Chưa có bài nào để xuất.', 'warn');
+      run(function () {
+        var nm = (clsName() || 'Bai-cham') + ' - ' + dateStr('-') + '.pdf';
+        return makePdf(ps, hdr.checked, clsName(), nm, function (i, n) { libSt('⏳ Đang tạo trang ' + i + '/' + n + '...', ''); }).then(function (b) { return deliver(b, nm, 'application/pdf'); });
+      });
+    };
+    m.querySelector('#cbAllZip').onclick = function () {
+      var ps = list(); if (!ps.length) return libSt('Chưa có bài nào để xuất.', 'warn');
+      if (!window.JSZip) return libSt('⚠ Chưa tải được thư viện ZIP (cần internet lần đầu).', 'warn');
+      run(function () {
+        var zip = new window.JSZip(), used = {};
+        return seq(ps, function (p, i) {
+          libSt('⏳ Đang tạo ảnh ' + (i + 1) + '/' + ps.length + '...', '');
+          return tick().then(function () { return cvBlob(renderAnnotated(p, hdr.checked, clsName()), 'image/jpeg', 0.9); }).then(function (b) {
+            var base = fileBase(p), nm = base + '.jpg', k = 1; while (used[nm.toLowerCase()]) nm = base + ' (' + (++k) + ').jpg';
+            used[nm.toLowerCase()] = 1; zip.file(nm, b);
+          });
+        }).then(function () { return zip.generateAsync({ type: 'blob' }); }).then(function (z) {
+          return deliver(z, (clsName() || 'Bai-cham') + ' - ' + dateStr('-') + '.zip', 'application/zip');
+        });
+      });
+    };
+
+    function fillList() {
+      box.innerHTML = '';
+      var ps = list();
+      if (!ps.length) { var e = document.createElement('div'); e.className = 'cb-libst'; e.textContent = 'Chưa có bài nào. Hãy chụp bài học sinh rồi chấm.'; box.appendChild(e); return; }
+      ps.forEach(function (p) {
+        var row = document.createElement('div'); row.className = 'cb-lr';
+        var im = document.createElement('img'); im.alt = ''; im.src = p.url;
+        var c = document.createElement('div'); c.className = 'cb-lc';
+        var inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 40; inp.placeholder = '👤 Tên học sinh (' + p.label + ')'; inp.value = p.student || '';
+        inp.oninput = function () { p.student = inp.value.slice(0, 40); markDirty(p); };
+        inp.onchange = function () { renderThumbs(); };
+        var bs = document.createElement('div'); bs.className = 'cb-lb';
+        function btn(t, cl, fn) { var b = document.createElement('button'); b.type = 'button'; b.className = 'sm ' + cl; b.textContent = t; b.onclick = fn; bs.appendChild(b); return b; }
+        btn('🖼 Ảnh', '', function () { oneImg(p); });
+        btn('📄 PDF', '', function () { onePdf(p); });
+        var del = btn('🗑', 'sec', function () {
+          if (!del._t) { del.textContent = 'Xoá?'; del._t = setTimeout(function () { del._t = 0; del.textContent = '🗑'; }, 3000); return; }
+          clearTimeout(del._t); removePhoto(p);
+          var ed = document.getElementById('cbEd');
+          if (ed && ed.classList.contains('on')) { if (S.shown.length) project(S.shown); else { closeLib(); closeFull(); return; } }
+          fillList();
+        });
+        c.appendChild(inp); c.appendChild(bs); row.appendChild(im); row.appendChild(c); box.appendChild(row);
+      });
+    }
+    fillList();
   }
 
   /* ---------- tự vào phòng khi quét QR (?cb=MÃ) ---------- */
@@ -943,7 +1487,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
   function init() {
     if (!mount()) return;
-    injectCss(); viewLobby();
+    injectCss(); viewLobby(); restore();
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (_) { }
+    window.addEventListener('pagehide', flushSave);
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flushSave(); });
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', function () { setTimeout(onResize, 250); });
     document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') refreshStatus(); });
