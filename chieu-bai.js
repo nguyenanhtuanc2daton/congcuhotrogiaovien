@@ -27,7 +27,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   'use strict';
 
   var BASE = (function () { try { var s = document.currentScript; return s && s.src ? s.src.replace(/[^\/]*$/, '') : ''; } catch (e) { return ''; } })();
-  var VER = '20261238';
+  var VER = '20261239';
   var BROKERS = (typeof window !== 'undefined' && window.CB_BROKERS) || [
     { n: 'EMQX', u: 'wss://broker.emqx.io:8084/mqtt' },
     { n: 'HiveMQ', u: 'wss://broker.hivemq.com:8884/mqtt' },
@@ -435,11 +435,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var out = mkCv(cw, ch), ox = out.getContext('2d'); ox.imageSmoothingEnabled = true; try { ox.imageSmoothingQuality = 'high'; } catch (_) { }
       ox.drawImage(cur, cx0, cy0, cww, chh, 0, 0, cw, ch);
       var id = ox.getImageData(0, 0, cw, ch), amt, R;
-      var isDocV = docRatio(id.data, cw, ch) >= DOC_MIN; if (isDocV) tonePixels(id.data, cw, ch); else autoExposure(id.data, cw, ch);
+      var isDocV = isDoc(id.data, cw, ch); if (isDocV) tonePixels(id.data, cw, ch); else { autoExposure(id.data, cw, ch); softLift(id.data, cw, ch); }
       if (mag >= 1) { amt = Math.min(0.85, 0.3 + 0.2 * Math.log(mag + 1) / Math.LN2); R = Math.max(1, Math.min(4, Math.round(Math.sqrt(mag)))); }
       else { amt = 0.35; R = 1; }
       if (!isDocV) amt = Math.min(amt, 0.45);
-      sharpenPixels(id.data, cw, ch, amt, R);
+      sharpenPixels(id.data, cw, ch, amt, R); capMax(id.data, 247);
       ox.putImageData(id, 0, 0);
       pn.ref = { key: key, cv: out, x: dx0 / dpr, y: dy0 / dpr, w: dw / dpr, h: dh / dpr };
       return true;
@@ -1324,7 +1324,33 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
     return n ? c / n : 0;
   }
-  var DOC_MIN = 0.25;
+  var DOC_MIN = 0.5;
+  function capMax(d, m) { for (var i = 0; i < d.length; i += 4) { if (d[i] > m) d[i] = m; if (d[i + 1] > m) d[i + 1] = m; if (d[i + 2] > m) d[i + 2] = m; } }   /* trần cuối cùng: không kênh nào vượt m → không có điểm cháy */
+  function isDoc(d, w, h) {
+    var step = Math.max(1, Math.floor(Math.sqrt(w * h / 40000))), n = 0, pap = 0, col = 0, i, r, g, b, mx, mn;
+    for (var y = 0; y < h; y += step) for (var x = 0; x < w; x += step) {
+      i = (y * w + x) * 4; r = d[i]; g = d[i + 1]; b = d[i + 2]; n++;
+      mx = r > g ? (r > b ? r : b) : (g > b ? g : b); mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      if (((r * 77 + g * 150 + b * 29) >> 8) > 150 && mx - mn < 40) pap++;
+      if (mx - mn > 60) col++;
+    }
+    return n > 0 && pap / n >= DOC_MIN && col / n < 0.12;           // trang tranh / bìa màu / ảnh cảnh → KHÔNG phải trang giấy
+  }
+  /* nâng sáng nhẹ, KHÔNG cháy: điểm sáng nhất (phân vị 99) lên tối đa ~228, thêm đường cong mềm có trần 235; mỗi kênh màu ≤ 238 */
+  function softLift(d, w, h) {
+    var hist = new Int32Array(256), n = 0, i, t, step = Math.max(1, Math.floor(Math.sqrt(w * h / 40000)));
+    for (var y = 0; y < h; y += step) for (var x = 0; x < w; x += step) { i = (y * w + x) * 4; hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++; n++; }
+    if (!n) return;
+    var acc = 0, p99 = 255; for (t = 0; t < 256; t++) { acc += hist[t]; if (acc >= n * 0.99) { p99 = t; break; } }
+    var G = Math.max(1, Math.min(1.2, 228 / Math.max(60, p99))), lut = new Float32Array(256);
+    for (t = 0; t < 256; t++) { var v = t * G; lut[t] = v <= 190 ? v : 190 + 45 * (1 - Math.exp(-(v - 190) / 45)); }
+    for (i = 0; i < d.length; i += 4) {
+      var L = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8; if (L < 1) continue;
+      var r = d[i], g2 = d[i + 1], b = d[i + 2], mc = r > g2 ? (r > b ? r : b) : (g2 > b ? g2 : b), s = lut[L] / L;
+      if (mc * s > 238) s = 238 / mc;
+      d[i] = r * s; d[i + 1] = g2 * s; d[i + 2] = b * s;
+    }
+  }
   /* tự cân phơi sáng cho MỌI ảnh (không phải trang giấy): tối → nâng sáng, chói → hạ xuống, đã đẹp → giữ nguyên. Giữ màu (nhân cùng hệ số cho R,G,B). Trả về true nếu có chỉnh */
   function autoExposure(d, w, h) {
     var hist = new Int32Array(256), n = 0, i, t, step = Math.max(1, Math.floor(Math.sqrt(w * h / 40000)));
@@ -1362,20 +1388,22 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
   /* cân lại sáng/tối cho đúng vùng đang xem: nền giấy (phân vị 85) về ~246. Vùng tối (bóng đổ, ảnh thiếu sáng) được nâng lên, vùng quá chói được hạ xuống. Giữ nguyên tông màu (cùng 1 hệ số cho R,G,B). Trả về hệ số đã dùng (1 = không đổi) */
   function tonePixels(d, w, h) {
-    if (docRatio(d, w, h) < DOC_MIN) return 1;                      // ảnh màu / không phải trang giấy: không đụng vào
+    if (!isDoc(d, w, h)) return 1;                                  // ảnh màu / không phải trang giấy: không đụng vào
     var hist = new Int32Array(256), n = 0, i, step = Math.max(1, Math.floor(Math.sqrt(w * h / 40000)));
     for (var y = 0; y < h; y += step) for (var x = 0; x < w; x += step) { i = (y * w + x) * 4; hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++; n++; }
     if (!n) return 1;
     var acc = 0, p85 = 255, t;
     for (t = 0; t < 256; t++) { acc += hist[t]; if (acc >= n * 0.85) { p85 = t; break; } }
     if (p85 < 110) return 1;                                         // không phải trang giấy (ảnh tối / hình màu đậm): để nguyên
-    var gain = Math.max(0.88, Math.min(1.45, 246 / Math.max(1, p85)));
-    if (Math.abs(gain - 1) < 0.03) return 1;
-    var lut = new Uint8Array(256); for (t = 0; t < 256; t++) lut[t] = Math.min(255, Math.round(t * gain));
-    for (i = 0; i < d.length; i += 4) { d[i] = lut[d[i]]; d[i + 1] = lut[d[i + 1]]; d[i + 2] = lut[d[i + 2]]; }
+    if (p85 >= 225 && p85 <= 252) return 1;                          // giấy đã đủ sáng: giữ nguyên
+    var gain = Math.max(0.88, Math.min(1.35, 238 / Math.max(1, p85)));
+    for (i = 0; i < d.length; i += 4) {
+      var mc = Math.max(d[i], d[i + 1], d[i + 2]), s = gain; if (mc * s > 242) s = 242 / Math.max(1, mc);
+      d[i] = d[i] * s; d[i + 1] = d[i + 1] * s; d[i + 2] = d[i + 2] * s;
+    }
     return gain;
   }
-  window.CBImg = { detectPage: detectPage, enhancePixels: enhancePixels, sharpenPixels: sharpenPixels, tonePixels: tonePixels, docRatio: docRatio, autoExposure: autoExposure, thickenInk: thickenInk };
+  window.CBImg = { detectPage: detectPage, enhancePixels: enhancePixels, sharpenPixels: sharpenPixels, tonePixels: tonePixels, docRatio: docRatio, isDoc: isDoc, capMax: capMax, softLift: softLift, autoExposure: autoExposure, thickenInk: thickenInk };
 
   function findPage(im, nw, nh) {
     var m = Math.min(1, 320 / Math.max(nw, nh)), w = Math.max(8, Math.round(nw * m)), h = Math.max(8, Math.round(nh * m));
@@ -1397,7 +1425,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         var kh = Math.min(1, MAXHD / Math.max(sw, sh)), hw = Math.max(1, Math.round(sw * kh)), hh = Math.max(1, Math.round(sh * kh));
         var hc = document.createElement('canvas'); hc.width = hw; hc.height = hh;
         var hx = hc.getContext('2d'); hx.imageSmoothingQuality = 'high'; hx.drawImage(im, sx, sy, sw, sh, 0, 0, hw, hh); URL.revokeObjectURL(url);
-        if (enh) { try { var id = hx.getImageData(0, 0, hw, hh), isDoc = docRatio(id.data, hw, hh) >= DOC_MIN; if (isDoc) { enhancePixels(id.data, hw, hh); thickenInk(id.data, hw, hh, 0.4); } else autoExposure(id.data, hw, hh); sharpenPixels(id.data, hw, hh, isDoc ? 0.6 : 0.35); hx.putImageData(id, 0, 0); } catch (_) { hx.drawImage(im, sx, sy, sw, sh, 0, 0, hw, hh); } }
+        if (enh) { try { var id = hx.getImageData(0, 0, hw, hh), isD = isDoc(id.data, hw, hh); if (isD) { enhancePixels(id.data, hw, hh); thickenInk(id.data, hw, hh, 0.4); } else { autoExposure(id.data, hw, hh); softLift(id.data, hw, hh); } sharpenPixels(id.data, hw, hh, isD ? 0.6 : 0.35); capMax(id.data, 247); hx.putImageData(id, 0, 0); } catch (_) { hx.drawImage(im, sx, sy, sw, sh, 0, 0, hw, hh); } }
         var k = Math.min(1, MAXPX / Math.max(hw, hh)), w = Math.max(1, Math.round(hw * k)), h = Math.max(1, Math.round(hh * k)), pc = hc, hasHd = k < 1;
         if (hasHd) { pc = document.createElement('canvas'); pc.width = w; pc.height = h; var px = pc.getContext('2d'); px.imageSmoothingQuality = 'high'; px.drawImage(hc, 0, 0, w, h); }
         function toB(cv, q) { return new Promise(function (r2) { cv.toBlob(function (b) { if (!b) return r2(null); b.arrayBuffer().then(function (ab) { r2({ blob: b, bytes: new Uint8Array(ab) }); }, function () { r2(null); }); }, 'image/jpeg', q); }); }
