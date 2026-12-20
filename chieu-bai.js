@@ -40,8 +40,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
   var root, link = null, timers = [], code = '', customPw = false;
   var photos = [];
-  var S = { view: 'lobby', shownId: null, selId: null, pendShow: null, n: 0, sid: '', hostSid: null, lastCtl: 0, lastHost: 0, brokers: [], fatal: '' };
-  var board = null, tvBoard = null, wake = null;
+  var S = { view: 'lobby', shown: [], pick: [], multi: false, fsOn: false, n: 0, sid: '', hostSid: null, lastCtl: 0, lastHost: 0, brokers: [], fatal: '' };
+  var stage = null, tvStage = null, wake = null;
 
   function $(s, r) { return (r || document).querySelector(s); }
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
@@ -227,8 +227,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       '#cbRoot .cb-th img{width:100%;height:72px;object-fit:cover;border-radius:6px;display:block}' +
       '#cbRoot .cb-th i{position:absolute;top:2px;right:4px;font-style:normal;font-size:14px}' +
       '.cb-tl.on{outline:3px solid #fbbf24}' +
-      '#cbEd{display:none;position:fixed;inset:0;z-index:2147483000;background:#000;align-items:center;justify-content:center;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none}' +
-      '#cbEd.on{display:flex}#cbEd canvas{display:block;background:#fff;touch-action:none}' +
+      '.cb-stage{position:fixed;inset:0;z-index:2147483000;background:#000;display:none;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none;overflow:hidden}' +
+      '.cb-stage.on{display:block}.cb-panes{position:absolute;inset:0}' +
+      '.cb-pane{position:absolute;overflow:hidden;background:#000}' +
+      '.cb-pbg{position:absolute;inset:-40px;background-size:cover;background-position:center;filter:blur(26px) brightness(.8) saturate(1.15)}' +
+      '.cb-stage canvas{position:absolute;left:0;top:0;touch-action:none}' +
+      '#cbEd .cb-fab,#cbEd .cb-pill,#cbEd .cb-panel,#cbEd .cb-sheet{z-index:5}' +
+      '#cbRoot .cb-th em,#cbEd .cb-th em{position:absolute;left:4px;top:2px;background:#fbbf24;color:#000;border-radius:999px;padding:0 6px;font-style:normal;font-size:12px;font-weight:700}' +
       '#cbEd .cb-fab{position:absolute;top:calc(env(safe-area-inset-top,0px) + 10px);width:48px;height:48px;border-radius:50%;border:0;padding:0;font-size:22px;line-height:48px;background:rgba(20,25,40,.78);color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.5)}' +
       '#cbEd .cb-fl{left:10px}#cbEd .cb-fr{right:10px}' +
       '#cbEd .cb-pill{position:absolute;top:calc(env(safe-area-inset-top,0px) + 20px);left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:999px;font-size:13px;color:#fff;background:rgba(22,163,74,.88);pointer-events:none;white-space:nowrap}' +
@@ -238,8 +243,6 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       '#cbEd .cb-th{flex:0 0 auto;width:84px;padding:4px;border-radius:10px;border:2px solid transparent;background:rgba(127,127,127,.25);position:relative;font-size:12px;color:#fff}' +
       '#cbEd .cb-th.sel{border-color:#fbbf24}#cbEd .cb-th img{width:100%;height:64px;object-fit:cover;border-radius:6px;display:block}' +
       '#cbEd .cb-th i{position:absolute;top:2px;right:4px;font-style:normal;font-size:14px}' +
-      '#cbTv{position:fixed;inset:0;z-index:2147483000;background:#000;display:none;align-items:center;justify-content:center}' +
-      '#cbTv.on{display:flex}#cbTv canvas{display:block;touch-action:none}' +
       '#cbTv{cursor:none}';
     document.head.appendChild(st);
   }
@@ -252,22 +255,24 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function okCount() { return S.brokers.filter(function (b) { return b.s === 'ok'; }).length; }
   function every(fn, ms) { var t = setInterval(fn, ms); timers.push(t); return t; }
 
-  /* ---------- bảng vẽ + phóng to/thu nhỏ (điện thoại điều khiển, tivi chỉ hiển thị) ---------- */
+  /* ================= SÂN KHẤU: vẽ 1..8 bài, chia đều màn hình, lấp đầy cả màn hình ================= */
+  var MAXZ = 8, MAXP = 8;
+  function r4(x) { return Math.round(x * 10000) / 10000; }
   function segDist(px, py, x1, y1, x2, y2) {
     var dx = x2 - x1, dy = y2 - y1, l = dx * dx + dy * dy, t = l ? ((px - x1) * dx + (py - y1) * dy) / l : 0;
     t = Math.max(0, Math.min(1, t));
     var cx = x1 + t * dx, cy = y1 + t * dy;
     return Math.sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
   }
-  function hit(s, q, R, k) {
-    if (s.k === 's') return Math.sqrt((s.x - q[0]) * (s.x - q[0]) + (s.y - q[1]) * (s.y - q[1])) < R + 30 * k * (s.f || 1);
+  function hit(s, q, R, u) {
+    if (s.k === 's') return Math.sqrt((s.x - q[0]) * (s.x - q[0]) + (s.y - q[1]) * (s.y - q[1])) < R + 30 * u * (s.f || 1);
     var a = s.a;
     if (a.length < 4) return Math.sqrt((a[0] - q[0]) * (a[0] - q[0]) + (a[1] - q[1]) * (a[1] - q[1])) < R;
     for (var i = 0; i + 3 < a.length; i += 2) if (segDist(q[0], q[1], a[i], a[i + 1], a[i + 2], a[i + 3]) < R) return true;
     return false;
   }
-  function drawS(c, s, k) {
-    var f = s.f || 1; k = k * f;
+  function drawS(c, s, u) {
+    var k = u * (s.f || 1);
     c.lineCap = 'round'; c.lineJoin = 'round';
     if (s.k === 'p') {
       c.strokeStyle = COL[s.c] || COL.red; c.lineWidth = (s.c === 'hl' ? 30 : 6) * k;
@@ -282,148 +287,210 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       c.stroke();
     }
   }
-  var MAXZ = 8;
-  function r4(x) { return Math.round(x * 10000) / 10000; }
-  /* khung nhìn: s = độ phóng (1..8), (x,y) = tâm vùng đang xem, tính theo tỉ lệ 0..1 của ảnh */
-  function clampView(v) {
-    var s = Math.max(1, Math.min(MAXZ, +v.s || 1)), hw = .5 / s;
-    var x = v.x == null ? .5 : +v.x, y = v.y == null ? .5 : +v.y;
-    return { s: r4(s), x: r4(Math.max(hw, Math.min(1 - hw, x))), y: r4(Math.max(hw, Math.min(1 - hw, y))) };
+  /* chia màn hình đều cho n bài (theo chiều màn hình: ngang → chia cột, dọc → chia hàng) */
+  function layoutFor(n, W, H) {
+    var land = W >= H, cols, rows, out = [], i;
+    if (n <= 1) { cols = 1; rows = 1; }
+    else if (n === 2) { cols = land ? 2 : 1; rows = land ? 1 : 2; }
+    else if (n === 3) { cols = land ? 3 : 1; rows = land ? 1 : 3; }
+    else if (n === 4) { cols = 2; rows = 2; }
+    else if (n <= 6) { cols = land ? 3 : 2; rows = land ? 2 : 3; }
+    else { cols = land ? 4 : 2; rows = Math.ceil(n / cols); }
+    for (i = 0; i < n; i++) {
+      var r = Math.floor(i / cols), c = i % cols, inRow = (r === rows - 1) ? (n - r * cols) : cols;
+      var x0 = Math.round(c * W / inRow), x1 = Math.round((c + 1) * W / inRow), y0 = Math.round(r * H / rows), y1 = Math.round((r + 1) * H / rows);
+      out.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+    }
+    return out;
   }
-  function getView(p) { return clampView(p && p.view ? p.view : { s: 1, x: .5, y: .5 }); }
+  window.CBLayout = layoutFor;
 
-  /* opt.readonly = chỉ hiển thị (tivi); opt.onView(p, final) = báo khi phóng/thu thay đổi */
-  function createBoard(cv, onChange, opt) {
+  /* opt: readonly (tivi), showActive, onChange(p,final), onView(p,final) */
+  function createStage(el, opt) {
     opt = opt || {};
-    var b = { cv: cv, ctx: cv.getContext('2d'), p: null, tool: 'hand', cur: null, erasing: false, t0: 0, tv: 0, pan: null, lastTap: null };
-    var ptrs = {}, g = null;
-    function u() { return b.p ? Math.max(b.p.w, b.p.h) / 1000 : 1; }
-    function V() { return getView(b.p); }
-    function frac(e) { var r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; }
-    function pt(e) {
-      var f = frac(e), v = V();
-      return [Math.round((v.x + (f[0] - .5) / v.s) * b.p.w), Math.round((v.y + (f[1] - .5) / v.s) * b.p.h)];
+    var st = { el: el, panes: [], tool: 'hand', W: 0, H: 0, dpr: 1, active: 0 };
+    var wrap = document.createElement('div'); wrap.className = 'cb-panes';
+    var cv = document.createElement('canvas'); st.cv = cv;
+    el.insertBefore(wrap, el.firstChild); el.insertBefore(cv, wrap.nextSibling);
+    var ctx = cv.getContext('2d'), ptrs = {}, g = null, pan = null, cur = null, erasing = null, lastTap = null, tvT = 0, chT = 0;
+
+    function viewFor(pn, s, x, y) {
+      var p = pn.p, r = pn.r; s = Math.max(1, Math.min(MAXZ, +s || 1));
+      var f = Math.min(r.w / p.w, r.h / p.h), k = f * s, hx = r.w / (2 * k) / p.w, hy = r.h / (2 * k) / p.h;
+      x = (x == null || isNaN(x)) ? .5 : x; y = (y == null || isNaN(y)) ? .5 : y;
+      x = hx >= .5 ? .5 : Math.max(hx, Math.min(1 - hx, x));
+      y = hy >= .5 ? .5 : Math.max(hy, Math.min(1 - hy, y));
+      return { s: r4(s), x: r4(x), y: r4(y) };
     }
-    function live() { var n = Date.now(); if (n - b.t0 > 120) { b.t0 = n; onChange(b.p, false); } }
-    function viewLive(final) { if (!opt.onView) return; var n = Date.now(); if (final || n - b.tv > 100) { b.tv = n; opt.onView(b.p, !!final); } }
-    function erase(q) {
-      var k = u() / V().s, R = 24 * k, ps = b.p.strokes, n = ps.length;
-      b.p.strokes = ps.filter(function (s) { return !hit(s, q, R, u()); });
-      if (b.p.strokes.length !== n) { b.render(); live(); }
+    function geom(pn) {
+      var p = pn.p, v = p.view || {}, vv = viewFor(pn, v.s || 1, v.x, v.y);
+      var f = Math.min(pn.r.w / p.w, pn.r.h / p.h);
+      return { s: vv.s, k: f * vv.s, cx: vv.x * p.w, cy: vv.y * p.h };
     }
-    b.set = function (p) { b.p = p; if (p && p.img) { cv.width = p.w; cv.height = p.h; } else if (!p) { cv.width = 4; cv.height = 3; } b.render(); };
-    b.render = function () {
-      var c = b.ctx, p = b.p;
-      c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height);
-      if (!p || !p.img) return;
-      var v = V(), k = u();
-      c.setTransform(v.s, 0, 0, v.s, -(v.x * p.w - p.w / (2 * v.s)) * v.s, -(v.y * p.h - p.h / (2 * v.s)) * v.s);
-      c.drawImage(p.img, 0, 0, p.w, p.h);
-      p.strokes.forEach(function (s) { drawS(c, s, k); });
-      c.setTransform(1, 0, 0, 1, 0, 0);
+    function css(e) { var cr = cv.getBoundingClientRect(); return [(e.clientX - cr.left) * st.W / (cr.width || st.W), (e.clientY - cr.top) * st.H / (cr.height || st.H)]; }
+    function paneAt(c) {
+      for (var i = 0; i < st.panes.length; i++) { var r = st.panes[i].r; if (c[0] >= r.x && c[0] < r.x + r.w && c[1] >= r.y && c[1] < r.y + r.h) return st.panes[i]; }
+      return null;
+    }
+    function toImg(pn, c) { var q = geom(pn); return [q.cx + (c[0] - pn.r.x - pn.r.w / 2) / q.k, q.cy + (c[1] - pn.r.y - pn.r.h / 2) / q.k]; }
+    function setView(pn, s, x, y, final) {
+      pn.p.view = viewFor(pn, s, x, y); st.render();
+      if (opt.onView) { var n = Date.now(); if (final || n - tvT > 100) { tvT = n; opt.onView(pn.p, !!final); } }
+    }
+    function flush(pn) { if (opt.onView) { tvT = Date.now(); opt.onView(pn.p, true); } }
+    /* giữ điểm ảnh P nằm dưới điểm màn hình c khi đổi độ phóng thành s */
+    function anchor(pn, P, c, s) {
+      var f = Math.min(pn.r.w / pn.p.w, pn.r.h / pn.p.h), k = f * Math.max(1, Math.min(MAXZ, s));
+      setView(pn, s, (P[0] - (c[0] - pn.r.x - pn.r.w / 2) / k) / pn.p.w, (P[1] - (c[1] - pn.r.y - pn.r.h / 2) / k) / pn.p.h, false);
+    }
+    function liveChange(p) { if (!opt.onChange) return; var n = Date.now(); if (n - chT > 120) { chT = n; opt.onChange(p, false); } }
+
+    function layout() {
+      var rs = layoutFor(st.panes.length, st.W, st.H);
+      st.panes.forEach(function (pn, i) {
+        var r = pn.r = rs[i], d = pn.div.style;
+        d.left = r.x + 'px'; d.top = r.y + 'px'; d.width = r.w + 'px'; d.height = r.h + 'px';
+      });
+    }
+    st.size = function () {
+      st.W = window.innerWidth || 1; st.H = window.innerHeight || 1; st.dpr = Math.min(2, window.devicePixelRatio || 1);
+      cv.width = Math.round(st.W * st.dpr); cv.height = Math.round(st.H * st.dpr);
+      cv.style.width = st.W + 'px'; cv.style.height = st.H + 'px';
+      layout(); st.render();
     };
-    b.setView = function (v, final) { if (!b.p) return; b.p.view = clampView(v); b.render(); viewLive(final); };
-    b.zoomBy = function (f) { var v = V(); b.setView({ s: v.s * f, x: v.x, y: v.y }, true); };
-    b.resetView = function () { b.setView({ s: 1, x: .5, y: .5 }, true); };
-    b.undo = function () { if (b.p && b.p.strokes.length) { b.p.strokes.pop(); b.render(); onChange(b.p, true); } };
-    b.clear = function () { if (b.p && b.p.strokes.length) { b.p.strokes = []; b.render(); onChange(b.p, true); } };
-    if (opt.readonly) return b;
+    st.set = function (ps) {
+      wrap.innerHTML = '';
+      st.panes = ps.map(function (p) {
+        var d = document.createElement('div'); d.className = 'cb-pane';
+        var bg = document.createElement('div'); bg.className = 'cb-pbg';
+        if (p && p.url) bg.style.backgroundImage = 'url("' + p.url + '")';
+        d.appendChild(bg); wrap.appendChild(d);
+        return { p: p, div: d, r: { x: 0, y: 0, w: 1, h: 1 } };
+      });
+      if (st.active >= st.panes.length) st.active = 0;
+      st.size();
+    };
+    st.render = function () {
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+      var n = st.panes.length;
+      st.panes.forEach(function (pn) {
+        var p = pn.p; if (!p || !p.img) return;
+        var q = geom(pn), r = pn.r, u = Math.max(p.w, p.h) / 1000;
+        ctx.save(); ctx.setTransform(st.dpr, 0, 0, st.dpr, 0, 0);
+        ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+        ctx.translate(r.x + r.w / 2 - q.cx * q.k, r.y + r.h / 2 - q.cy * q.k); ctx.scale(q.k, q.k);
+        ctx.drawImage(p.img, 0, 0, p.w, p.h);
+        p.strokes.forEach(function (s) { drawS(ctx, s, u); });
+        ctx.restore();
+      });
+      if (n > 1) {
+        ctx.setTransform(st.dpr, 0, 0, st.dpr, 0, 0); ctx.lineWidth = 2;
+        st.panes.forEach(function (pn, i) {
+          var r = pn.r, on = opt.showActive && i === st.active;
+          ctx.strokeStyle = on ? '#fbbf24' : 'rgba(255,255,255,.65)'; ctx.lineWidth = on ? 4 : 2;
+          ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+        });
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    };
+    st.activePhoto = function () { var pn = st.panes[st.active] || st.panes[0]; return pn ? pn.p : null; };
+    st.undo = function () { var p = st.activePhoto(); if (p && p.strokes.length) { p.strokes.pop(); st.render(); if (opt.onChange) opt.onChange(p, true); } };
+    st.clear = function () { var p = st.activePhoto(); if (p && p.strokes.length) { p.strokes = []; st.render(); if (opt.onChange) opt.onChange(p, true); } };
+    if (opt.readonly) return st;
 
     function two() { var ids = Object.keys(ptrs); return [ptrs[ids[0]], ptrs[ids[1]]]; }
     function startG() {
-      var a = two(), r = cv.getBoundingClientRect(), v = V(), mx = (a[0].x + a[1].x) / 2, my = (a[0].y + a[1].y) / 2;
-      g = { d0: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) || 1, s0: v.s, px: v.x + ((mx - r.left) / r.width - .5) / v.s, py: v.y + ((my - r.top) / r.height - .5) / v.s };
+      var a = two(), pn = a[0].pn, mid = [(a[0].x + a[1].x) / 2, (a[0].y + a[1].y) / 2];
+      g = { pn: pn, d0: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) || 1, s0: geom(pn).s, P: toImg(pn, mid) };
     }
     function moveG() {
-      var a = two(), r = cv.getBoundingClientRect(), mx = (a[0].x + a[1].x) / 2, my = (a[0].y + a[1].y) / 2;
-      var d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y), s = Math.max(1, Math.min(MAXZ, g.s0 * d / g.d0));
-      var fx = (mx - r.left) / r.width, fy = (my - r.top) / r.height;
-      b.setView({ s: s, x: g.px - (fx - .5) / s, y: g.py - (fy - .5) / s }, false);
+      var a = two(), mid = [(a[0].x + a[1].x) / 2, (a[0].y + a[1].y) / 2], d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+      anchor(g.pn, g.P, mid, g.s0 * d / g.d0);
+    }
+    function startPan(pn, c, t) { pan = { pn: pn, P: toImg(pn, c), cx: c[0], cy: c[1], t: t, moved: false }; }
+    function movePan(c) {
+      if (Math.hypot(c[0] - pan.cx, c[1] - pan.cy) > 8) pan.moved = true;
+      anchor(pan.pn, pan.P, c, geom(pan.pn).s);
+    }
+    function doubleTap(pn, c) {
+      if (geom(pn).s > 1.2) { setView(pn, 1, .5, .5, true); return; }
+      anchor(pn, toImg(pn, c), c, 2.5); flush(pn);
     }
     function cancelCur() {
-      var changed = false;
-      if (b.cur) { var i = b.p.strokes.indexOf(b.cur); if (i >= 0) b.p.strokes.splice(i, 1); b.cur = null; changed = true; }
-      b.erasing = false;
-      if (changed) { b.render(); onChange(b.p, true); }
+      if (cur) {
+        var i = cur.pn.p.strokes.indexOf(cur.s); if (i >= 0) cur.pn.p.strokes.splice(i, 1);
+        var p = cur.pn.p; cur = null; st.render(); if (opt.onChange) opt.onChange(p, true);
+      }
+      erasing = null;
     }
-    function startPan(cx, cy, t) {
-      var r = cv.getBoundingClientRect(), v = V();
-      b.pan = { px: v.x + ((cx - r.left) / r.width - .5) / v.s, py: v.y + ((cy - r.top) / r.height - .5) / v.s, cx: cx, cy: cy, t: t, moved: false };
+    function erase(pn, P) {
+      var p = pn.p, u = Math.max(p.w, p.h) / 1000, R = 24 * u / geom(pn).s, n = p.strokes.length;
+      p.strokes = p.strokes.filter(function (s) { return !hit(s, P, R, u); });
+      if (p.strokes.length !== n) { st.render(); liveChange(p); }
     }
-    function movePan(cx, cy) {
-      var r = cv.getBoundingClientRect(), v = V(), fx = (cx - r.left) / r.width, fy = (cy - r.top) / r.height;
-      if (Math.hypot(cx - b.pan.cx, cy - b.pan.cy) > 8) b.pan.moved = true;
-      b.setView({ s: v.s, x: b.pan.px - (fx - .5) / v.s, y: b.pan.py - (fy - .5) / v.s }, false);
+    function setActive(pn) {
+      var i = st.panes.indexOf(pn);
+      if (i !== st.active) { st.active = i; if (st.panes.length > 1) st.render(); }
     }
-    function doubleTap(e) {
-      var v = V(), f = frac(e);
-      if (v.s > 1.2) { b.resetView(); return; }
-      var s = 2.5, px = v.x + (f[0] - .5) / v.s, py = v.y + (f[1] - .5) / v.s;
-      b.setView({ s: s, x: px - (f[0] - .5) / s, y: py - (f[1] - .5) / s }, true);
-    }
+
     cv.addEventListener('pointerdown', function (e) {
-      if (!b.p || !b.p.img) return;
+      var c = css(e), pn = paneAt(c); if (!pn || !pn.p || !pn.p.img) return;
       e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (_) { }
-      ptrs[e.pointerId] = { x: e.clientX, y: e.clientY };
+      ptrs[e.pointerId] = { x: c[0], y: c[1], pn: pn };
       var n = Object.keys(ptrs).length;
-      if (n >= 2) { b.pan = null; cancelCur(); if (n === 2) startG(); return; }
-      if (b.tool === 'hand') { startPan(e.clientX, e.clientY, Date.now()); return; }
-      var q = pt(e), t = b.tool, f = r4(1 / V().s);
-      if (t === 'ok' || t === 'no') { b.p.strokes.push({ k: 's', s: t, x: q[0], y: q[1], f: f }); b.render(); onChange(b.p, true); return; }
-      if (t === 'erase') { b.erasing = true; erase(q); return; }
-      b.cur = { k: 'p', c: t, a: [q[0], q[1]], f: f }; b.p.strokes.push(b.cur); b.render();
+      if (n >= 2) { pan = null; cancelCur(); if (n === 2) startG(); return; }
+      setActive(pn);
+      var t = st.tool;
+      if (t === 'hand') { startPan(pn, c, Date.now()); return; }
+      var P = toImg(pn, c), f = r4(1 / geom(pn).s), p = pn.p;
+      if (t === 'ok' || t === 'no') { p.strokes.push({ k: 's', s: t, x: Math.round(P[0]), y: Math.round(P[1]), f: f }); st.render(); if (opt.onChange) opt.onChange(p, true); return; }
+      if (t === 'erase') { erasing = pn; erase(pn, P); return; }
+      cur = { s: { k: 'p', c: t, a: [Math.round(P[0]), Math.round(P[1])], f: f }, pn: pn }; p.strokes.push(cur.s); st.render();
     });
     cv.addEventListener('pointermove', function (e) {
-      if (ptrs[e.pointerId]) { ptrs[e.pointerId].x = e.clientX; ptrs[e.pointerId].y = e.clientY; }
+      var rec = ptrs[e.pointerId]; if (!rec) return;
+      var c = css(e); rec.x = c[0]; rec.y = c[1];
       var n = Object.keys(ptrs).length;
       if (g && n === 2) { moveG(); return; }
       if (n >= 2) return;
-      if (b.pan) { movePan(e.clientX, e.clientY); return; }
-      if (b.cur) {
-        var q = pt(e), a = b.cur.a, dx = q[0] - a[a.length - 2], dy = q[1] - a[a.length - 1], m = u() * 1.5 / V().s;
-        if (dx * dx + dy * dy >= m * m) { a.push(q[0], q[1]); b.render(); live(); }
-      } else if (b.erasing) erase(pt(e));
+      if (pan) { movePan(c); return; }
+      if (cur) {
+        var P = toImg(cur.pn, c), a = cur.s.a, p = cur.pn.p, u = Math.max(p.w, p.h) / 1000, m = u * 1.5 / geom(cur.pn).s;
+        var dx = P[0] - a[a.length - 2], dy = P[1] - a[a.length - 1];
+        if (dx * dx + dy * dy >= m * m) { a.push(Math.round(P[0]), Math.round(P[1])); st.render(); liveChange(p); }
+      } else if (erasing) erase(erasing, toImg(erasing, c));
     });
     function up(e) {
-      delete ptrs[e.pointerId];
-      var n = Object.keys(ptrs).length;
+      var c = css(e); delete ptrs[e.pointerId];
+      var ids = Object.keys(ptrs), n = ids.length;
       if (g && n < 2) {
-        g = null; viewLive(true);
-        if (n === 1 && b.tool === 'hand') { var rid = Object.keys(ptrs)[0]; startPan(ptrs[rid].x, ptrs[rid].y, 0); b.pan.moved = true; }
-      } else if (b.pan && n === 0) {
-        var pn = b.pan; b.pan = null;
-        if (pn.moved) viewLive(true);
-        else if (Date.now() - pn.t < 300) {
+        var gp = g.pn; g = null; flush(gp);
+        if (n === 1 && st.tool === 'hand') { var rp = ptrs[ids[0]]; startPan(rp.pn, [rp.x, rp.y], 0); pan.moved = true; }
+      } else if (pan && n === 0) {
+        var pp = pan; pan = null;
+        if (pp.moved) flush(pp.pn);
+        else if (Date.now() - pp.t < 300) {
           var now = Date.now();
-          if (b.lastTap && now - b.lastTap.t < 320 && Math.hypot(e.clientX - b.lastTap.x, e.clientY - b.lastTap.y) < 30) { b.lastTap = null; doubleTap(e); }
-          else b.lastTap = { t: now, x: e.clientX, y: e.clientY };
+          if (lastTap && now - lastTap.t < 320 && Math.hypot(c[0] - lastTap.x, c[1] - lastTap.y) < 30) { lastTap = null; doubleTap(pp.pn, c); }
+          else lastTap = { t: now, x: c[0], y: c[1] };
         }
       }
-      if (b.cur || b.erasing) { b.cur = null; b.erasing = false; onChange(b.p, true); }
+      if (cur || erasing) { var p2 = cur ? cur.pn.p : erasing.p; cur = null; erasing = null; if (opt.onChange) opt.onChange(p2, true); }
     }
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
     cv.addEventListener('wheel', function (e) {
-      if (!b.p || !b.p.img) return;
+      var c = css(e), pn = paneAt(c); if (!pn || !pn.p || !pn.p.img) return;
       e.preventDefault();
-      var v = V(), f = frac(e), s = Math.max(1, Math.min(MAXZ, v.s * Math.exp(-e.deltaY * .002)));
-      var px = v.x + (f[0] - .5) / v.s, py = v.y + (f[1] - .5) / v.s;
-      b.setView({ s: s, x: px - (f[0] - .5) / s, y: py - (f[1] - .5) / s }, true);
+      anchor(pn, toImg(pn, c), c, geom(pn).s * Math.exp(-e.deltaY * .002)); flush(pn);
     }, { passive: false });
-    return b;
+    return st;
   }
+
   function tbHTML() {
     return '<span class="cb-tools">' + TOOLS.map(function (t) {
       return '<button type="button" class="sm cb-tl' + (t[0] === 'hand' ? ' on' : '') + '" data-tool="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '<button type="button" class="sm sec" data-act="undo">↩ Hoàn tác</button><button type="button" class="sm sec" data-act="clear">🧹 Xoá nét</button>' +
       '<button type="button" class="sm sec" data-act="rot">⟳ Xoay ảnh</button></span>';
-  }
-  function bindTb(el, getBoard) {
-    el.addEventListener('click', function (e) {
-      var b = e.target.closest('button'); if (!b) return; var bd = getBoard();
-      if (b.dataset.tool) { bd.tool = b.dataset.tool; el.querySelectorAll('.cb-tl').forEach(function (x) { x.classList.toggle('on', x === b); }); }
-      else if (b.dataset.act === 'undo') bd.undo();
-      else if (b.dataset.act === 'clear') bd.clear();
-    });
   }
 
   /* gửi bản mới nhất (nét vẽ / khung nhìn), không dồn hàng đợi khi mạng chậm */
@@ -445,9 +512,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     hostHide(false);
     try { if (wake) wake.release(); } catch (_) { } wake = null;
     photos.forEach(function (p) { if (p.url) URL.revokeObjectURL(p.url); });
-    photos = []; S.shownId = S.selId = S.pendShow = null; S.n = 0; S.hostSid = null; S.lastCtl = S.lastHost = 0; S.brokers = []; S.fatal = '';
-    board = null; latestQ = {};
+    photos = []; S.shown = []; S.pick = []; S.multi = false; S.n = 0; S.hostSid = null; S.lastCtl = S.lastHost = 0; S.brokers = []; S.fatal = '';
+    stage = null; latestQ = {};
     var ed = document.getElementById('cbEd'); if (ed && ed.parentNode) ed.parentNode.removeChild(ed);
+    try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () { }); } catch (_) { }
     document.documentElement.style.overflow = '';
   }
   function fatalText(e) {
@@ -455,13 +523,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     return 'Không tải được thư viện kết nối (cần internet; thử tải lại trang).';
   }
   function onFatal(e) { S.fatal = fatalText(e); refreshStatus(); }
+  function goFs(el) { try { var f = el.requestFullscreen || el.webkitRequestFullscreen; if (f) { var r = f.call(el, { navigationUI: 'hide' }); if (r && r.catch) r.catch(function () { }); } } catch (_) { } }
 
   /* ================= MÀN HÌNH CHỌN VAI ================= */
   function viewLobby(note) {
     teardown(); S.view = 'lobby';
     root.innerHTML =
       '<h3 style="margin:4px 0 8px">📸 Chiếu bài học sinh</h3>' +
-      '<div class="note">Chụp bài học sinh bằng điện thoại → chạm chọn bài → bài hiện full màn hình tivi, có bút / dấu ✓ ✗ để nhận xét và sửa ngay.</div>' +
+      '<div class="note">Chụp bài học sinh bằng điện thoại → chạm chọn bài (hoặc chọn nhiều bài cùng lúc để so sánh) → hiện full màn hình tivi, có bút / dấu ✓ ✗ để nhận xét và sửa ngay.</div>' +
       '<div class="cb-grid">' +
       '<div class="cb-card"><b>📺 Bước 1 — Trên TIVI / máy tính nối tivi</b>' +
       '<label class="note">Mật khẩu phòng (để trống = tự tạo mã ngẫu nhiên)</label>' +
@@ -477,7 +546,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     $('#cbHost').onclick = function () {
       var raw = $('#cbPw').value.trim(), pw = clean(raw);
       if (raw && pw.length < 4) return msg('Mật khẩu cần ít nhất 4 ký tự (chữ không dấu hoặc số).');
-      startHost(pw);
+      startHost(pw); goFs(document.documentElement);
     };
     $('#cbJoin').onclick = function () {
       var c = clean($('#cbCode').value);
@@ -488,6 +557,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
 
   function onBrokers(st) { S.brokers = st; refreshStatus(); }
+  function updatePill() {
+    var e = $('#cbPill'); if (!e) return;
+    var heard = S.lastHost && Date.now() - S.lastHost < 16000;
+    e.textContent = heard ? (S.shown.length > 1 ? '📺 Đang chiếu ' + S.shown.length + ' bài' : S.shown.length ? '📺 Đang chiếu' : '🔌 Đã kết nối') : '⚠ Mất kết nối';
+    e.style.background = heard ? 'rgba(22,163,74,.88)' : 'rgba(220,38,38,.92)';
+  }
   function refreshStatus() {
     var chips = $('#cbChips'); if (chips) chips.textContent = chipsText();
     if (S.view === 'host') {
@@ -495,7 +570,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if (S.fatal) setSt('⚠ ' + S.fatal, 'warn');
       else if (conn) setSt('✅ Điện thoại đã kết nối', 'ok');
       else if (S.lastCtl) setSt('⚠ Mất liên lạc với điện thoại — đang chờ kết nối lại...', 'warn');
-      else if (S.brokers.length && okCount() === 0 && S.brokers.every(function (b) { return b.s === 'bad'; })) setSt('⚠ Không nối được máy chủ trung gian. Kiểm tra internet / mạng trường có chặn cổng 8084, 8884, 8081 không.', 'warn');
+      else if (S.brokers.length && S.brokers.every(function (b) { return b.s === 'bad'; })) setSt('⚠ Không nối được máy chủ trung gian. Kiểm tra internet / mạng trường có chặn cổng 8084, 8884, 8081 không.', 'warn');
       else if (okCount() === 0) setSt('⏳ Đang nối mạng trung gian...', 'info');
       else setSt('Phòng đã sẵn sàng — đang chờ điện thoại vào...', 'info');
     } else if (S.view === 'ctl') {
@@ -527,13 +602,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       '<div id="cbSt" class="status info">⏳ Đang nối mạng trung gian...</div>' +
       '<div class="cb-chips" id="cbChips"></div>' +
       '<div class="note">Điện thoại: quét QR, hoặc vào trang này → Chiếu bài học sinh → nhập mã.</div></div></div>' +
-      '<div class="bar" style="justify-content:center"><button type="button" id="cbFs">⛶ Bật toàn màn hình</button>' +
+      '<div class="bar" style="justify-content:center"><button type="button" id="cbFs">⛶ Bật / tắt toàn màn hình</button>' +
       '<button type="button" class="sec" id="cbNew">🔄 Đổi mã</button>' +
       '<button type="button" class="ghost" id="cbExit">⬅ Thoát phòng</button></div>' +
-      '<div class="note" style="text-align:center">Khi giáo viên chọn bài trên điện thoại, bài sẽ hiện full màn hình ở đây. Nếu tivi cảm ứng, có thể vẽ trực tiếp. Nhấn Esc hoặc ✕ để đóng bài.</div>';
+      '<div class="note" style="text-align:center">Khi giáo viên chọn bài trên điện thoại, bài sẽ hiện full màn hình ở đây (chọn nhiều bài thì màn hình tự chia đều). Nhấn Esc để đóng bài.</div>';
     $('#cbFs').onclick = function () {
-      var d = document.documentElement;
-      if (document.fullscreenElement) document.exitFullscreen(); else if (d.requestFullscreen) d.requestFullscreen().catch(function () { });
+      if (document.fullscreenElement) document.exitFullscreen(); else goFs(document.documentElement);
     };
     $('#cbNew').onclick = function () { startHost(''); };
     $('#cbExit').onclick = function () { viewLobby(); };
@@ -555,7 +629,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     S.lastCtl = Date.now();
     if (h.t === 'hello' || h.t === 'ping') {
       var have = {}; photos.forEach(function (p) { if (p.ready) have[p.id] = p.ver; });
-      link.send({ t: 'welcome', sid: S.sid, have: have, shown: S.shownId });
+      link.send({ t: 'welcome', sid: S.sid, have: have, shown: S.shown });
       refreshStatus();
     } else if (h.t === 'photo') {
       var p = findP(h.id); if (!p) { p = { id: h.id }; photos.push(p); }
@@ -565,79 +639,73 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       im.onload = function () {
         if (p.url) URL.revokeObjectURL(p.url);
         p.url = url; p.img = im; p.ready = true;
-        if (S.shownId === p.id) { tvBoard.set(p); fitTv(); } else if (S.pendShow === p.id) hostShow(p.id);
+        if (S.shown.indexOf(p.id) >= 0) applyShown();
       };
       im.onerror = function () { URL.revokeObjectURL(url); p.ready = false; p.ver = 0; };
       im.src = url;
     } else if (h.t === 'show') {
-      if (h.id) { var sp = findP(h.id); if (sp && h.v) sp.view = h.v; hostShow(h.id); } else hostHide(false);
+      S.shown = (h.ids || (h.id ? [h.id] : [])).slice(0, MAXP); applyShown();
     } else if (h.t === 'view') {
       var vp = findP(h.id); if (!vp) return; vp.view = h.v || null;
-      if (S.shownId === vp.id && tvBoard) tvBoard.render();
+      if (S.shown.indexOf(vp.id) >= 0 && tvStage) tvStage.render();
     } else if (h.t === 'strokes') {
       var q = findP(h.id); if (!q) return; q.strokes = h.s || [];
-      if (S.shownId === q.id && tvBoard) tvBoard.render();
+      if (S.shown.indexOf(q.id) >= 0 && tvStage) tvStage.render();
     } else if (h.t === 'del') {
       var x = findP(h.id); if (!x) return;
-      if (S.shownId === x.id) hostHide(false);
       if (x.url) URL.revokeObjectURL(x.url);
       photos = photos.filter(function (z) { return z !== x; });
+      var i = S.shown.indexOf(h.id); if (i >= 0) { S.shown.splice(i, 1); applyShown(); }
     }
   }
-
   function ensureTv() {
     var tv = document.getElementById('cbTv');
     if (tv) return tv;
-    tv = document.createElement('div'); tv.id = 'cbTv';
-    tv.innerHTML = '<canvas id="cbTvCv"></canvas>';
+    tv = document.createElement('div'); tv.id = 'cbTv'; tv.className = 'cb-stage';
     document.body.appendChild(tv);
-    tvBoard = createBoard($('#cbTvCv'), function () { }, { readonly: true });
-    window.addEventListener('resize', fitTv);
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && S.shownId) hostHide(true); });
+    tvStage = createStage(tv, { readonly: true });
     return tv;
   }
-  function fitTv() {
-    var p = tvBoard && tvBoard.p; if (!p || !p.img) return;
-    var k = Math.min(window.innerWidth / p.w, window.innerHeight / p.h), cv = tvBoard.cv;
-    cv.style.width = Math.floor(p.w * k) + 'px'; cv.style.height = Math.floor(p.h * k) + 'px';
-  }
-  function hostShow(id) {
-    var p = findP(id);
-    if (!p || !p.ready) { S.pendShow = id; return; }
-    S.pendShow = null; S.shownId = id;
-    ensureTv().classList.add('on'); tvBoard.set(p); fitTv();
+  function applyShown() {
+    var ps = S.shown.map(findP).filter(function (p) { return p && p.ready; });
+    var tv = document.getElementById('cbTv');
+    if (!ps.length) { if (tv && !S.shown.length) tv.classList.remove('on'); return; }
+    ensureTv().classList.add('on'); tvStage.set(ps);
   }
   function hostHide(notify) {
-    S.shownId = null; S.pendShow = null;
+    S.shown = [];
     var tv = document.getElementById('cbTv'); if (tv) tv.classList.remove('on');
     if (notify && link) link.send({ t: 'tvclose' });
   }
 
   /* ================= ĐIỆN THOẠI (điều khiển) ================= */
-  function startCtl(c) {
-    teardown(); code = c; S.view = 'ctl';
-    viewCtl();
-    link = createLink('c', code, { onmsg: ctlMsg, onbrokers: onBrokers, onfatal: onFatal });
+  function startBeat() {
     var tick = 0;
     function beat() {
       var heard = S.lastHost && Date.now() - S.lastHost < 16000;
       tick++;
-      if (!heard || tick % 3 === 0) link.send({ t: S.hostSid ? 'ping' : 'hello' });
+      if (link && (!heard || tick % 3 === 0)) link.send({ t: S.hostSid ? 'ping' : 'hello' });
       refreshStatus();
     }
     every(beat, 2000); setTimeout(beat, 600);
+  }
+  function startCtl(c) {
+    teardown(); code = c; S.view = 'ctl';
+    viewCtl();
+    link = createLink('c', code, { onmsg: ctlMsg, onbrokers: onBrokers, onfatal: onFatal });
+    startBeat();
   }
   function ctlMsg(h) {
     if (h.t === 'welcome') {
       S.lastHost = Date.now();
       if (S.hostSid !== h.sid) { S.hostSid = h.sid; photos.forEach(function (p) { p.sentAt = 0; }); }
-      syncTo(h.have || {}, h.shown || null);
+      syncTo(h.have || {}, h.shown || []);
       refreshStatus();
     } else if (h.t === 'strokes') {
       var p = findP(h.id); if (!p) return; p.strokes = h.s || [];
-      if (S.selId === p.id && board) board.render();
+      if (stage && S.shown.indexOf(p.id) >= 0) stage.render();
     } else if (h.t === 'tvclose') {
-      S.shownId = null; renderThumbs(); setSt('Tivi đã đóng bài', 'info');
+      S.shown = []; closeFull(); setSt('Tivi đã đóng bài', 'info');
     }
   }
   function syncTo(have, shown) {
@@ -647,9 +715,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if (p.sentVer === p.ver && p.sentAt && now - p.sentAt < 25000) return;
       sendPhoto(p); n++;
     });
-    var cur = S.shownId ? findP(S.shownId) : null;
-    if ((shown || null) !== (S.shownId || null)) link.send({ t: 'show', id: S.shownId, v: cur ? cur.view || null : null });
-    else if (cur) { link.send({ t: 'strokes', id: cur.id, s: cur.strokes }); link.send({ t: 'view', id: cur.id, v: cur.view || null }); }
+    if (String(shown) !== String(S.shown)) link.send({ t: 'show', ids: S.shown });
+    else S.shown.forEach(function (id) {
+      var sp = findP(id); if (!sp) return;
+      link.send({ t: 'strokes', id: id, s: sp.strokes }); link.send({ t: 'view', id: id, v: sp.view || null });
+    });
     if (n) { S.syncMsg = true; setSt('⬆ Đang gửi ' + n + ' ảnh lên tivi...', 'info'); }
   }
   function sendPhoto(p) {
@@ -660,6 +730,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     });
   }
 
+  var TOOL_ICON = { hand: '✋', red: '🖊', blue: '🖊', green: '🖊', hl: '🖍', ok: '✓', no: '✗', erase: '🩹' };
+  var TOOL_BG = { red: '#e11d48', blue: '#2563eb', green: '#16a34a', hl: '#facc15' };
+
   function viewCtl() {
     root.innerHTML =
       '<h3 style="margin:4px 0 8px">📱 Chiếu bài học sinh — phòng <span id="cbRoomTag"></span></h3>' +
@@ -667,121 +740,137 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       '<div class="cb-chips" id="cbChips"></div>' +
       '<div class="bar"><button type="button" id="cbSnap">📷 Chụp bài</button>' +
       '<button type="button" class="sec" id="cbPick">🖼 Chọn nhiều ảnh</button>' +
+      '<button type="button" class="sec" id="cbMulti">🧩 Chiếu nhiều bài</button>' +
+      '<button type="button" id="cbGo" style="display:none">▶ Chiếu</button>' +
       '<button type="button" class="sec" id="cbOff">⏹ Tắt chiếu</button>' +
       '<button type="button" class="sec" id="cbRe">🔌 Kết nối lại</button>' +
       '<button type="button" class="ghost" id="cbExit">⬅ Thoát</button></div>' +
       '<input type="file" id="cbF1" accept="image/*" capture="environment" hidden>' +
       '<input type="file" id="cbF2" accept="image/*" multiple hidden>' +
-      '<div id="cbNone" class="note">Bấm <b>Chụp bài</b> để chụp từng bài (chụp nhiều lần để có nhiều bài). Sau đó <b>chạm vào ảnh nhỏ</b> bài nào thì bài đó hiện lên tivi.</div>' +
+      '<div id="cbNone" class="note">Bấm <b>Chụp bài</b> để chụp từng bài (chụp nhiều lần để có nhiều bài). Sau đó <b>chạm vào ảnh nhỏ</b> bài nào thì bài đó hiện lên tivi. Muốn so sánh nhiều bài, bấm <b>Chiếu nhiều bài</b>, chạm chọn các bài rồi bấm <b>Chiếu</b>.</div>' +
       '<div id="cbThumbs" class="cb-thumbs"></div>';
     $('#cbRoomTag').textContent = code;
+    buildEd();
+    $('#cbSnap').onclick = function () { $('#cbF1').click(); };
+    $('#cbPick').onclick = function () { $('#cbF2').click(); };
+    $('#cbF1').onchange = $('#cbF2').onchange = function (e) { var f = e.target.files; if (f && f.length) addFiles(f); e.target.value = ''; };
+    $('#cbMulti').onclick = toggleMulti;
+    $('#cbGo').onclick = function () { if (S.pick.length) { var ids = S.pick.slice(); S.pick = []; project(ids); openFull(); } };
+    $('#cbOff').onclick = function () { S.shown = []; if (link) link.send({ t: 'show', ids: [] }); renderThumbs(); setSt('Đã tắt chiếu', 'info'); };
+    $('#cbRe').onclick = function () {
+      timers.forEach(clearInterval); timers = []; if (link) link.close(); link = null;
+      S.lastHost = 0; S.hostSid = null; S.brokers = []; S.fatal = '';
+      link = createLink('c', code, { onmsg: ctlMsg, onbrokers: onBrokers, onfatal: onFatal });
+      photos.forEach(function (p) { p.sentAt = 0; }); startBeat(); setSt('Đang kết nối lại...', 'info');
+    };
+    $('#cbExit').onclick = function () { viewLobby(); };
+    renderThumbs();
+  }
+
+  function buildEd() {
     var old = document.getElementById('cbEd'); if (old && old.parentNode) old.parentNode.removeChild(old);
-    var ed = document.createElement('div'); ed.id = 'cbEd';
+    var ed = document.createElement('div'); ed.id = 'cbEd'; ed.className = 'cb-stage';
     ed.innerHTML =
-      '<canvas id="cbCv" class="cb-cv" width="4" height="3"></canvas>' +
       '<button type="button" class="cb-fab cb-fl" id="cbMenuBtn" title="Công cụ">✋</button>' +
       '<div class="cb-pill" id="cbPill"></div>' +
       '<button type="button" class="cb-fab cb-fr" id="cbSwitchBtn" title="Chọn bài khác">🖼</button>' +
       '<div class="cb-panel" id="cbTb" style="display:none">' + tbHTML() + '</div>' +
       '<div class="cb-sheet" id="cbSheet" style="display:none"><div class="cb-thumbs" id="cbThumbs2"></div>' +
       '<div class="bar" style="justify-content:center"><button type="button" class="sec sm" id="cbSnap2">📷 Chụp thêm</button>' +
+      '<button type="button" class="sec sm" id="cbMulti2">🧩 Nhiều bài: Tắt</button>' +
       '<button type="button" class="sec sm" id="cbOff2">⏹ Tắt chiếu</button>' +
       '<button type="button" class="sec sm" id="cbDel">🗑 Xoá bài</button>' +
       '<button type="button" class="sm" id="cbBack">⬅ Về danh sách</button></div></div>';
     document.body.appendChild(ed);
-    board = createBoard($('#cbCv'), function (p) { sendStrokes(p); }, { onView: function (p) { sendView(p); } });
-    bindTb($('#cbTb'), function () { return board; });
-    $('#cbTb').addEventListener('click', function (e) {
+    stage = createStage(ed, { showActive: true, onChange: function (p) { sendStrokes(p); }, onView: function (p) { sendView(p); } });
+    var tb = $('#cbTb');
+    tb.addEventListener('click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
       if (b.dataset.tool) {
+        stage.tool = b.dataset.tool;
+        tb.querySelectorAll('.cb-tl').forEach(function (x) { x.classList.toggle('on', x === b); });
         var mb = $('#cbMenuBtn'); mb.textContent = TOOL_ICON[b.dataset.tool] || '🛠';
         mb.style.background = TOOL_BG[b.dataset.tool] || 'rgba(20,25,40,.78)'; mb.style.color = b.dataset.tool === 'hl' ? '#000' : '#fff';
-      } else if (b.dataset.act === 'rot') { var rp = findP(S.selId); if (rp) rotate(rp); }
+      } else if (b.dataset.act === 'undo') stage.undo();
+      else if (b.dataset.act === 'clear') stage.clear();
+      else if (b.dataset.act === 'rot') { var rp = stage.activePhoto(); if (rp) rotate(rp); }
       showPanel(false);
     });
     $('#cbMenuBtn').onclick = function () { var on = $('#cbTb').style.display === 'none'; toggleSheet(false); showPanel(on); };
     $('#cbSwitchBtn').onclick = function () { var on = $('#cbSheet').style.display === 'none'; showPanel(false); toggleSheet(on); };
-    $('#cbBack').onclick = closeFull;
+    $('#cbBack').onclick = function () { closeFull(); };
     $('#cbSnap2').onclick = function () { $('#cbF1').click(); };
-    $('#cbOff2').onclick = function () { S.shownId = null; if (link) link.send({ t: 'show', id: null }); closeFull(); setSt('Đã tắt chiếu', 'info'); };
-    $('#cbSnap').onclick = function () { $('#cbF1').click(); };
-    $('#cbPick').onclick = function () { $('#cbF2').click(); };
-    $('#cbF1').onchange = $('#cbF2').onchange = function (e) { var f = e.target.files; if (f && f.length) addFiles(f); e.target.value = ''; };
-    $('#cbOff').onclick = function () { S.shownId = null; if (link) link.send({ t: 'show', id: null }); renderThumbs(); setSt('Đã tắt chiếu', 'info'); };
-    $('#cbRe').onclick = function () { var c = code, ph = photos, sel = S.selId, sh = S.shownId; timers.forEach(clearInterval); timers = []; if (link) link.close(); link = null; S.lastHost = 0; S.hostSid = null; S.brokers = []; S.fatal = ''; restartCtl(c, ph, sel, sh); };
-    $('#cbExit').onclick = function () { viewLobby(); };
-    $('#cbDel').onclick = function () {
-      var p = findP(S.selId); if (!p || !confirm('Xoá "' + p.label + '" khỏi danh sách?')) return;
+    $('#cbMulti2').onclick = toggleMulti;
+    $('#cbOff2').onclick = function () { S.shown = []; if (link) link.send({ t: 'show', ids: [] }); closeFull(); setSt('Đã tắt chiếu', 'info'); };
+    var delBtn = $('#cbDel'), delT = 0;
+    delBtn.onclick = function () {
+      var p = stage.activePhoto(); if (!p) return;
+      if (!delT) { delBtn.textContent = '🗑 Bấm lần nữa để xoá'; delT = setTimeout(function () { delT = 0; delBtn.textContent = '🗑 Xoá bài'; }, 3000); return; }
+      clearTimeout(delT); delT = 0; delBtn.textContent = '🗑 Xoá bài';
       if (link) link.send({ t: 'del', id: p.id });
       if (p.url) URL.revokeObjectURL(p.url);
       photos = photos.filter(function (z) { return z !== p; });
-      if (S.shownId === p.id) S.shownId = null;
-      S.selId = null; board.set(null); closeFull();
+      S.shown = S.shown.filter(function (id) { return id !== p.id; }); S.pick = S.pick.filter(function (id) { return id !== p.id; });
+      if (S.shown.length) project(S.shown); else { closeFull(); }
+      renderThumbs();
     };
-    renderThumbs();
   }
-  /* kết nối lại nhưng giữ nguyên các ảnh đã chụp */
-  function restartCtl(c, ph, sel, sh) {
-    code = c; S.view = 'ctl';
-    link = createLink('c', code, { onmsg: ctlMsg, onbrokers: onBrokers, onfatal: onFatal });
-    var tick = 0;
-    function beat() {
-      var heard = S.lastHost && Date.now() - S.lastHost < 16000; tick++;
-      if (!heard || tick % 3 === 0) link.send({ t: S.hostSid ? 'ping' : 'hello' });
-      refreshStatus();
-    }
-    every(beat, 2000); setTimeout(beat, 600);
-    photos.forEach(function (p) { p.sentAt = 0; });
-    setSt('Đang kết nối lại...', 'info');
-  }
-  var TOOL_ICON = { hand: '✋', red: '🖊', blue: '🖊', green: '🖊', hl: '🖍', ok: '✓', no: '✗', erase: '🩹' };
-  var TOOL_BG = { red: '#e11d48', blue: '#2563eb', green: '#16a34a', hl: '#facc15' };
   function showPanel(on) { var e = $('#cbTb'); if (e) e.style.display = on ? 'flex' : 'none'; }
   function toggleSheet(on) { var e = $('#cbSheet'); if (e) e.style.display = on ? 'block' : 'none'; }
-  function fitCv() {
-    var p = board && board.p, cv = $('#cbCv'); if (!cv || !p || !p.img) return;
-    var k = Math.min(window.innerWidth / p.w, window.innerHeight / p.h);
-    cv.style.width = Math.floor(p.w * k) + 'px'; cv.style.height = Math.floor(p.h * k) + 'px';
-  }
   function openFull() {
     var ed = $('#cbEd'); if (!ed) return;
-    ed.classList.add('on'); document.documentElement.style.overflow = 'hidden';
-    showPanel(false); toggleSheet(false); fitCv(); updatePill();
+    ed.classList.add('on'); showPanel(false); toggleSheet(false);
+    goFs(ed); refreshStage(); updatePill();
   }
   function closeFull() {
     var ed = $('#cbEd'); if (ed) ed.classList.remove('on');
-    document.documentElement.style.overflow = ''; renderThumbs();
+    try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () { }); } catch (_) { }
+    renderThumbs();
   }
-  function updatePill() {
-    var e = $('#cbPill'); if (!e) return;
-    var heard = S.lastHost && Date.now() - S.lastHost < 16000;
-    e.textContent = heard ? (S.shownId ? '📺 Đang chiếu' : '🔌 Đã kết nối') : '⚠ Mất kết nối';
-    e.style.background = heard ? 'rgba(22,163,74,.88)' : 'rgba(220,38,38,.92)';
+  function refreshStage() { if (stage) stage.set(S.shown.map(findP).filter(Boolean)); }
+  function project(ids) {
+    S.shown = ids.slice(0, MAXP);
+    refreshStage();
+    if (link) link.send({ t: 'show', ids: S.shown });
+    renderThumbs(); updatePill();
+    setSt('📺 Đang chiếu ' + (S.shown.length > 1 ? S.shown.length + ' bài' : (findP(S.shown[0]) || {}).label || ''), 'ok');
+  }
+  function toggleMulti() {
+    S.multi = !S.multi; S.pick = [];
+    renderThumbs();
+  }
+  function tapThumb(id, inFull) {
+    var a, i;
+    if (inFull) {
+      if (S.multi) {
+        a = S.shown.slice(); i = a.indexOf(id);
+        if (i >= 0) { if (a.length > 1) a.splice(i, 1); } else if (a.length < MAXP) a.push(id);
+        project(a);
+      } else { project([id]); toggleSheet(false); }
+    } else if (S.multi) {
+      i = S.pick.indexOf(id);
+      if (i >= 0) S.pick.splice(i, 1); else if (S.pick.length < MAXP) S.pick.push(id);
+      renderThumbs();
+    } else { project([id]); openFull(); }
   }
   function fillThumbs(box, inFull) {
     if (!box) return; box.innerHTML = '';
+    var chosen = (!inFull && S.multi) ? S.pick : S.shown;
     photos.forEach(function (p) {
-      var b = document.createElement('button');
-      b.type = 'button'; b.className = 'cb-th' + (p.id === S.selId ? ' sel' : '');
-      b.innerHTML = '<img alt=""><span></span>' + (p.id === S.shownId ? '<i>📺</i>' : '');
+      var b = document.createElement('button'), idx = chosen.indexOf(p.id);
+      b.type = 'button'; b.className = 'cb-th' + (idx >= 0 ? ' sel' : '');
+      b.innerHTML = '<img alt=""><span></span>' + (S.shown.indexOf(p.id) >= 0 ? '<i>📺</i>' : '') + (idx >= 0 && chosen.length > 1 ? '<em>' + (idx + 1) + '</em>' : '');
       b.querySelector('img').src = p.url; b.querySelector('span').textContent = p.label;
-      b.onclick = function () { selectPhoto(p.id); if (inFull) toggleSheet(false); else openFull(); };
+      b.onclick = function () { tapThumb(p.id, inFull); };
       box.appendChild(b);
     });
   }
   function renderThumbs() {
     fillThumbs($('#cbThumbs'), false); fillThumbs($('#cbThumbs2'), true);
     var n = $('#cbNone'); if (n) n.style.display = photos.length ? 'none' : '';
-  }
-  function selectPhoto(id) {
-    var p = findP(id); if (!p) return;
-    S.selId = id; S.shownId = id;
-    board.set(p); fitCv(); if (link) link.send({ t: 'show', id: id, v: p.view || null });
-    renderThumbs(); updatePill(); setSt('📺 Đang chiếu: ' + p.label, 'ok');
-  }
-  if (typeof document !== 'undefined') {
-    window.addEventListener('resize', fitCv);
-    document.addEventListener('keydown', function (e) { var ed = $('#cbEd'); if (e.key === 'Escape' && ed && ed.classList.contains('on')) closeFull(); });
+    var m = $('#cbMulti'); if (m) m.textContent = S.multi ? '🧩 Chiếu nhiều bài: Bật' : '🧩 Chiếu nhiều bài';
+    var m2 = $('#cbMulti2'); if (m2) m2.textContent = '🧩 Nhiều bài: ' + (S.multi ? 'Bật' : 'Tắt');
+    var go = $('#cbGo'); if (go) { go.style.display = (S.multi && S.pick.length) ? '' : 'none'; go.textContent = '▶ Chiếu ' + S.pick.length + ' bài'; }
   }
 
   /* ---------- xử lý ảnh ---------- */
@@ -833,7 +922,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         if (p.url) URL.revokeObjectURL(p.url);
         p.blob = b; p.bytes = new Uint8Array(ab); p.w = c.width; p.h = c.height; p.ver++; p.sentAt = 0; p.view = null; p.url = URL.createObjectURL(b);
         var im = new Image();
-        im.onload = function () { p.img = im; if (S.selId === p.id) { board.set(p); fitCv(); } renderThumbs(); if (S.lastHost && link) sendPhoto(p); };
+        im.onload = function () { p.img = im; if (S.shown.indexOf(p.id) >= 0) refreshStage(); renderThumbs(); if (S.lastHost && link) sendPhoto(p); };
         im.src = p.url;
       });
     }, 'image/jpeg', 0.8);
@@ -850,15 +939,29 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     startCtl(c);
   }
 
+  function onResize() { if (stage) stage.size(); if (tvStage) tvStage.size(); }
 
   function init() {
     if (!mount()) return;
     injectCss(); viewLobby();
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', function () { setTimeout(onResize, 250); });
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') refreshStatus(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      var ed = document.getElementById('cbEd'), tv = document.getElementById('cbTv');
+      if (ed && ed.classList.contains('on')) closeFull(); else if (tv && tv.classList.contains('on')) hostHide(true);
+    });
+    document.addEventListener('fullscreenchange', function () {
+      var ed = document.getElementById('cbEd');
+      if (document.fullscreenElement === ed) S.fsOn = true;
+      else if (S.fsOn && !document.fullscreenElement) { S.fsOn = false; if (ed && ed.classList.contains('on')) closeFull(); }
+      setTimeout(onResize, 150);
+    });
     if (document.readyState === 'complete') setTimeout(autoJoin, 300);
     else window.addEventListener('load', function () { setTimeout(autoJoin, 400); });
   }
   if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') refreshStatus(); });
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
   }
 })();
