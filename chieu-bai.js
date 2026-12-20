@@ -27,7 +27,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   'use strict';
 
   var BASE = (function () { try { var s = document.currentScript; return s && s.src ? s.src.replace(/[^\/]*$/, '') : ''; } catch (e) { return ''; } })();
-  var VER = '20261236';
+  var VER = '20261238';
   var BROKERS = (typeof window !== 'undefined' && window.CB_BROKERS) || [
     { n: 'EMQX', u: 'wss://broker.emqx.io:8084/mqtt' },
     { n: 'HiveMQ', u: 'wss://broker.hivemq.com:8884/mqtt' },
@@ -435,9 +435,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var out = mkCv(cw, ch), ox = out.getContext('2d'); ox.imageSmoothingEnabled = true; try { ox.imageSmoothingQuality = 'high'; } catch (_) { }
       ox.drawImage(cur, cx0, cy0, cww, chh, 0, 0, cw, ch);
       var id = ox.getImageData(0, 0, cw, ch), amt, R;
-      tonePixels(id.data, cw, ch);
+      var isDocV = docRatio(id.data, cw, ch) >= DOC_MIN; if (isDocV) tonePixels(id.data, cw, ch); else autoExposure(id.data, cw, ch);
       if (mag >= 1) { amt = Math.min(0.85, 0.3 + 0.2 * Math.log(mag + 1) / Math.LN2); R = Math.max(1, Math.min(4, Math.round(Math.sqrt(mag)))); }
       else { amt = 0.35; R = 1; }
+      if (!isDocV) amt = Math.min(amt, 0.45);
       sharpenPixels(id.data, cw, ch, amt, R);
       ox.putImageData(id, 0, 0);
       pn.ref = { key: key, cv: out, x: dx0 / dpr, y: dy0 / dpr, w: dw / dpr, h: dh / dpr };
@@ -1313,8 +1314,55 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       for (y = 0; y < h; y++) { i = y * w * 4 + o; var v = d[i] + amt * (d[i] - col[y]); d[i] = v < 0 ? 0 : v > 255 ? 255 : v; }
     }
   }
+  /* tỉ lệ điểm ảnh "giấy" (sáng và gần trắng/xám). Trang giấy/vở/đề thường > 0,5; ảnh bìa màu, hình minh hoạ, ảnh chụp cảnh thật thường < 0,2 */
+  function docRatio(d, w, h) {
+    var step = Math.max(1, Math.floor(Math.sqrt(w * h / 40000))), n = 0, c = 0, i, r, g, b, mx, mn;
+    for (var y = 0; y < h; y += step) for (var x = 0; x < w; x += step) {
+      i = (y * w + x) * 4; r = d[i]; g = d[i + 1]; b = d[i + 2]; n++;
+      mx = r > g ? (r > b ? r : b) : (g > b ? g : b); mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      if (((r * 77 + g * 150 + b * 29) >> 8) > 150 && mx - mn < 40) c++;
+    }
+    return n ? c / n : 0;
+  }
+  var DOC_MIN = 0.25;
+  /* tự cân phơi sáng cho MỌI ảnh (không phải trang giấy): tối → nâng sáng, chói → hạ xuống, đã đẹp → giữ nguyên. Giữ màu (nhân cùng hệ số cho R,G,B). Trả về true nếu có chỉnh */
+  function autoExposure(d, w, h) {
+    var hist = new Int32Array(256), n = 0, i, t, step = Math.max(1, Math.floor(Math.sqrt(w * h / 40000)));
+    for (var y = 0; y < h; y += step) for (var x = 0; x < w; x += step) { i = (y * w + x) * 4; hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++; n++; }
+    if (!n) return false;
+    var acc = 0, p50 = 128, p95 = 255, got50 = false;
+    for (t = 0; t < 256; t++) { acc += hist[t]; if (!got50 && acc >= n * 0.5) { p50 = t; got50 = true; } if (acc >= n * 0.95) { p95 = t; break; } }
+    var g = 1, shoulder = p95 >= 244;
+    if (p50 < 100) g = Math.max(0.55, Math.log(122 / 255) / Math.log(Math.max(p50, 10) / 255));      // ảnh tối: nâng vùng giữa/tối
+    else if (p50 > 175) g = Math.min(1.5, Math.log(150 / 255) / Math.log(Math.min(p50, 245) / 255));  // ảnh quá sáng: hạ xuống
+    if (Math.abs(g - 1) < 0.04 && !shoulder) return false;
+    var lut = new Float32Array(256);
+    for (t = 0; t < 256; t++) {
+      var v = 255 * Math.pow(t / 255, g);
+      if (shoulder && v > 200) v = 200 + (v - 200) * 0.6;                                              // vùng chói: nén lại, còn thấy nét, không loá
+      lut[t] = v;
+    }
+    for (i = 0; i < d.length; i += 4) {
+      var L = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8; if (L < 1) { var lo = lut[1] ; d[i] = d[i + 1] = d[i + 2] = Math.min(255, lo * 0.5); continue; }
+      var s = lut[L] / L, r = d[i] * s, gg = d[i + 1] * s, b = d[i + 2] * s;
+      d[i] = r > 255 ? 255 : r; d[i + 1] = gg > 255 ? 255 : gg; d[i + 2] = b > 255 ? 255 : b;
+    }
+    return true;
+  }
+  /* làm đậm nét chữ mảnh (bút chì, chữ nhỏ) để đọc được từ xa: kéo điểm ảnh cạnh nét mực tối đi một chút; vùng giấy phẳng không đổi */
+  function thickenInk(d, w, h, a) {
+    var N = w * h, L = new Uint8Array(N), T = new Uint8Array(N), M = new Uint8Array(N), i, x, y;
+    for (i = 0; i < N; i++) L[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { var m = L[y * w + x]; if (x > 0 && L[y * w + x - 1] < m) m = L[y * w + x - 1]; if (x < w - 1 && L[y * w + x + 1] < m) m = L[y * w + x + 1]; T[y * w + x] = m; }
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { var m2 = T[y * w + x]; if (y > 0 && T[(y - 1) * w + x] < m2) m2 = T[(y - 1) * w + x]; if (y < h - 1 && T[(y + 1) * w + x] < m2) m2 = T[(y + 1) * w + x]; M[y * w + x] = m2; }
+    for (i = 0; i < N; i++) {
+      var l = L[i]; if (l < 1 || M[i] >= l) continue;
+      var nl = l - (l - M[i]) * a, s = nl / l; d[i * 4] *= s; d[i * 4 + 1] *= s; d[i * 4 + 2] *= s;
+    }
+  }
   /* cân lại sáng/tối cho đúng vùng đang xem: nền giấy (phân vị 85) về ~246. Vùng tối (bóng đổ, ảnh thiếu sáng) được nâng lên, vùng quá chói được hạ xuống. Giữ nguyên tông màu (cùng 1 hệ số cho R,G,B). Trả về hệ số đã dùng (1 = không đổi) */
   function tonePixels(d, w, h) {
+    if (docRatio(d, w, h) < DOC_MIN) return 1;                      // ảnh màu / không phải trang giấy: không đụng vào
     var hist = new Int32Array(256), n = 0, i, step = Math.max(1, Math.floor(Math.sqrt(w * h / 40000)));
     for (var y = 0; y < h; y += step) for (var x = 0; x < w; x += step) { i = (y * w + x) * 4; hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++; n++; }
     if (!n) return 1;
@@ -1327,7 +1375,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     for (i = 0; i < d.length; i += 4) { d[i] = lut[d[i]]; d[i + 1] = lut[d[i + 1]]; d[i + 2] = lut[d[i + 2]]; }
     return gain;
   }
-  window.CBImg = { detectPage: detectPage, enhancePixels: enhancePixels, sharpenPixels: sharpenPixels, tonePixels: tonePixels };
+  window.CBImg = { detectPage: detectPage, enhancePixels: enhancePixels, sharpenPixels: sharpenPixels, tonePixels: tonePixels, docRatio: docRatio, autoExposure: autoExposure, thickenInk: thickenInk };
 
   function findPage(im, nw, nh) {
     var m = Math.min(1, 320 / Math.max(nw, nh)), w = Math.max(8, Math.round(nw * m)), h = Math.max(8, Math.round(nh * m));
@@ -1349,7 +1397,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         var kh = Math.min(1, MAXHD / Math.max(sw, sh)), hw = Math.max(1, Math.round(sw * kh)), hh = Math.max(1, Math.round(sh * kh));
         var hc = document.createElement('canvas'); hc.width = hw; hc.height = hh;
         var hx = hc.getContext('2d'); hx.imageSmoothingQuality = 'high'; hx.drawImage(im, sx, sy, sw, sh, 0, 0, hw, hh); URL.revokeObjectURL(url);
-        if (enh) { try { var id = hx.getImageData(0, 0, hw, hh); enhancePixels(id.data, hw, hh); sharpenPixels(id.data, hw, hh, 0.6); hx.putImageData(id, 0, 0); } catch (_) { hx.drawImage(im, sx, sy, sw, sh, 0, 0, hw, hh); } }
+        if (enh) { try { var id = hx.getImageData(0, 0, hw, hh), isDoc = docRatio(id.data, hw, hh) >= DOC_MIN; if (isDoc) { enhancePixels(id.data, hw, hh); thickenInk(id.data, hw, hh, 0.4); } else autoExposure(id.data, hw, hh); sharpenPixels(id.data, hw, hh, isDoc ? 0.6 : 0.35); hx.putImageData(id, 0, 0); } catch (_) { hx.drawImage(im, sx, sy, sw, sh, 0, 0, hw, hh); } }
         var k = Math.min(1, MAXPX / Math.max(hw, hh)), w = Math.max(1, Math.round(hw * k)), h = Math.max(1, Math.round(hh * k)), pc = hc, hasHd = k < 1;
         if (hasHd) { pc = document.createElement('canvas'); pc.width = w; pc.height = h; var px = pc.getContext('2d'); px.imageSmoothingQuality = 'high'; px.drawImage(hc, 0, 0, w, h); }
         function toB(cv, q) { return new Promise(function (r2) { cv.toBlob(function (b) { if (!b) return r2(null); b.arrayBuffer().then(function (ab) { r2({ blob: b, bytes: new Uint8Array(ab) }); }, function () { r2(null); }); }, 'image/jpeg', q); }); }
