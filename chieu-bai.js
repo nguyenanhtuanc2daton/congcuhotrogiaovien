@@ -27,7 +27,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   'use strict';
 
   var BASE = (function () { try { var s = document.currentScript; return s && s.src ? s.src.replace(/[^\/]*$/, '') : ''; } catch (e) { return ''; } })();
-  var VER = '20261234';
+  var VER = '20261236';
   var BROKERS = (typeof window !== 'undefined' && window.CB_BROKERS) || [
     { n: 'EMQX', u: 'wss://broker.emqx.io:8084/mqtt' },
     { n: 'HiveMQ', u: 'wss://broker.hivemq.com:8884/mqtt' },
@@ -365,7 +365,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var wrap = document.createElement('div'); wrap.className = 'cb-panes';
     var cv = document.createElement('canvas'); st.cv = cv;
     el.insertBefore(wrap, el.firstChild); el.insertBefore(cv, wrap.nextSibling);
-    var ctx = cv.getContext('2d'), ptrs = {}, g = null, pan = null, cur = null, erasing = null, lastTap = null, tvT = 0, chT = 0, cuT = 0, cuP = null, cuTm = 0;
+    var ctx = cv.getContext('2d'), ptrs = {}, g = null, pan = null, cur = null, erasing = null, lastTap = null, tvT = 0, chT = 0, cuT = 0, cuP = null, cuTm = 0, rfT = 0;
 
     function viewFor(pn, s, x, y) {
       var p = pn.p, r = pn.r; s = Math.max(1, Math.min(MAXZ, +s || 1));
@@ -408,6 +408,50 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     function curOff(p) { if (opt.onCursor && p) { cuP = null; clearTimeout(cuTm); cuTm = 0; cuT = 0; opt.onCursor(p, null, st.tool); } }
     function liveChange(p) { if (!opt.onChange) return; var n = Date.now(); if (n - chT > 120) { chT = n; opt.onChange(p, false); } }
 
+    /* ---- làm nét lại khi phóng to: vẽ lại đúng vùng đang xem từ ảnh gốc nét nhất, làm sắc chữ theo mức phóng, cân lại sáng/tối ---- */
+    function refKey(pn, q) {
+      var p = pn.p, im = p && p.img;
+      return (p ? p.id : '') + '|' + (im ? im.src : '') + '|' + q.s + '|' + Math.round(q.cx) + '|' + Math.round(q.cy) + '|' + pn.r.w + 'x' + pn.r.h + '|' + st.dpr;
+    }
+    function mkCv(w, h) { var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
+    function refine(pn, q) {
+      var p = pn.p, r = pn.r, im = p.img, key = refKey(pn, q), dpr = st.dpr;
+      var nw = im.naturalWidth || p.w, nh = im.naturalHeight || p.h, kx = nw / p.w, ky = nh / p.h;
+      var ix0 = Math.max(0, q.cx - r.w / (2 * q.k)), iy0 = Math.max(0, q.cy - r.h / (2 * q.k));
+      var ix1 = Math.min(p.w, q.cx + r.w / (2 * q.k)), iy1 = Math.min(p.h, q.cy + r.h / (2 * q.k));
+      if (ix1 - ix0 < 2 || iy1 - iy0 < 2) { pn.ref = { key: key, cv: null }; return false; }
+      var sx = r.x + r.w / 2 + (ix0 - q.cx) * q.k, sy = r.y + r.h / 2 + (iy0 - q.cy) * q.k, sw = (ix1 - ix0) * q.k, sh = (iy1 - iy0) * q.k;
+      var dx0 = Math.round(sx * dpr), dy0 = Math.round(sy * dpr), dw = Math.round((sx + sw) * dpr) - dx0, dh = Math.round((sy + sh) * dpr) - dy0;
+      if (dw < 2 || dh < 2) { pn.ref = { key: key, cv: null }; return false; }
+      var cw = dw, ch = dh, cap = 3200000;
+      if (cw * ch > cap) { var s2 = Math.sqrt(cap / (cw * ch)); cw = Math.max(2, Math.round(cw * s2)); ch = Math.max(2, Math.round(ch * s2)); }
+      var mag = (q.k * dpr) / kx;                                   /* điểm ảnh màn hình trên 1 điểm ảnh gốc */
+      var cur = im, cx0 = ix0 * kx, cy0 = iy0 * ky, cww = (ix1 - ix0) * kx, chh = (iy1 - iy0) * ky, t, tx;
+      while (cww / cw > 2 || chh / ch > 2) {                         /* thu nhỏ từng bậc ½ để chữ không bị răng cưa */
+        var w2 = Math.max(cw, Math.ceil(cww / 2)), h2 = Math.max(ch, Math.ceil(chh / 2));
+        t = mkCv(w2, h2); tx = t.getContext('2d'); tx.imageSmoothingEnabled = true; try { tx.imageSmoothingQuality = 'high'; } catch (_) { }
+        tx.drawImage(cur, cx0, cy0, cww, chh, 0, 0, w2, h2); cur = t; cx0 = cy0 = 0; cww = w2; chh = h2;
+      }
+      var out = mkCv(cw, ch), ox = out.getContext('2d'); ox.imageSmoothingEnabled = true; try { ox.imageSmoothingQuality = 'high'; } catch (_) { }
+      ox.drawImage(cur, cx0, cy0, cww, chh, 0, 0, cw, ch);
+      var id = ox.getImageData(0, 0, cw, ch), amt, R;
+      tonePixels(id.data, cw, ch);
+      if (mag >= 1) { amt = Math.min(0.85, 0.3 + 0.2 * Math.log(mag + 1) / Math.LN2); R = Math.max(1, Math.min(4, Math.round(Math.sqrt(mag)))); }
+      else { amt = 0.35; R = 1; }
+      sharpenPixels(id.data, cw, ch, amt, R);
+      ox.putImageData(id, 0, 0);
+      pn.ref = { key: key, cv: out, x: dx0 / dpr, y: dy0 / dpr, w: dw / dpr, h: dh / dpr };
+      return true;
+    }
+    function refineAll() {
+      rfT = 0; var did = false;
+      st.panes.forEach(function (pn) {
+        var p = pn.p; if (!p || !p.img || p.img.complete === false) return;
+        var q = geom(pn); if (pn.ref && pn.ref.key === refKey(pn, q)) return;
+        try { if (refine(pn, q)) did = true; } catch (e) { pn.ref = { key: refKey(pn, q), cv: null }; if (window.console) console.error(e); }
+      });
+      if (did) st.render();
+    }
     function layout() {
       var rs = layoutFor(st.panes.length, st.W, st.H);
       st.panes.forEach(function (pn, i) {
@@ -422,7 +466,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       layout(); st.render();
     };
     st.set = function (ps) {
-      st.cursor = null; wrap.innerHTML = '';
+      clearTimeout(rfT); rfT = 0; st.cursor = null; wrap.innerHTML = '';
       st.panes = ps.map(function (p) {
         var d = document.createElement('div'); d.className = 'cb-pane';
         var bg = document.createElement('div'); bg.className = 'cb-pbg';
@@ -446,17 +490,21 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
     st.render = function () {
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
-      var n = st.panes.length;
+      var n = st.panes.length, need = false;
       st.panes.forEach(function (pn) {
         var p = pn.p; if (!p || !p.img) return;
-        var q = geom(pn), r = pn.r, u = Math.max(p.w, p.h) / 1000;
+        var q = geom(pn), r = pn.r, u = Math.max(p.w, p.h) / 1000, key = refKey(pn, q), rf = pn.ref, useRef = !!(rf && rf.key === key && rf.cv);
+        if (!(rf && rf.key === key)) need = true;
         ctx.save(); ctx.setTransform(st.dpr, 0, 0, st.dpr, 0, 0);
         ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+        ctx.imageSmoothingEnabled = true; try { ctx.imageSmoothingQuality = 'high'; } catch (_) { }
+        if (useRef) ctx.drawImage(rf.cv, rf.x, rf.y, rf.w, rf.h);        /* bản đã làm nét + cân sáng cho đúng vùng đang xem */
         ctx.translate(r.x + r.w / 2 - q.cx * q.k, r.y + r.h / 2 - q.cy * q.k); ctx.scale(q.k, q.k);
-        ctx.drawImage(p.img, 0, 0, p.w, p.h);
+        if (!useRef) ctx.drawImage(p.img, 0, 0, p.w, p.h);
         p.strokes.forEach(function (s) { drawS(ctx, s, u); });
         ctx.restore();
       });
+      if (need) { clearTimeout(rfT); rfT = setTimeout(refineAll, 200); }
       if (st.cursor) drawCur();
       if (n > 1) {
         ctx.setTransform(st.dpr, 0, 0, st.dpr, 0, 0); ctx.lineWidth = 2;
@@ -597,7 +645,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     photos.forEach(function (p) { if (!p.blob && p.url) URL.revokeObjectURL(p.url); });
     photos = photos.filter(function (p) { return p.blob; });          /* bài do chính điện thoại này chụp thì giữ lại, chỉ bỏ bài nhận từ nơi khác */
     S.shown = []; S.pick = []; S.multi = false; S.offline = false; S.hostSid = null; S.lastCtl = S.lastHost = 0; S.brokers = []; S.fatal = '';
-    stage = null; latestQ = {}; curSt = {}; closeLib();
+    stage = null; latestQ = {}; curSt = {}; hdQ = Promise.resolve(); closeLib();
     var ed = document.getElementById('cbEd'); if (ed && ed.parentNode) ed.parentNode.removeChild(ed);
     try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () { }); } catch (_) { }
     document.documentElement.style.overflow = '';
@@ -613,7 +661,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function viewLobby(note) {
     teardown(); S.view = 'lobby';
     root.innerHTML =
-      '<h3 style="margin:4px 0 8px">📸 Chiếu bài học sinh</h3>' +
+      '<h3 style="margin:4px 0 8px">📸 Chiếu bài học sinh <small style="font-weight:400;opacity:.6;font-size:12px">· bản ' + VER + '</small></h3>' +
       '<div class="note">Chụp bài học sinh bằng điện thoại → chạm chọn bài (hoặc chọn nhiều bài cùng lúc để so sánh) → hiện full màn hình tivi, có bút / dấu ✓ ✗ để nhận xét và sửa ngay. Bài chụp và nét chấm được tự lưu trong điện thoại.</div>' +
       '<div id="cbSaved" class="cb-card cb-saved" style="display:none"></div>' +
       '<div class="cb-grid">' +
@@ -741,13 +789,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function hostMsg(h, bin) {
     S.lastCtl = Date.now();
     if (h.t === 'hello' || h.t === 'ping') {
-      var have = {}; photos.forEach(function (p) { if (p.ready) have[p.id] = p.ver; });
-      link.send({ t: 'welcome', sid: S.sid, have: have, shown: S.shown });
+      var have = {}, hdh = {}; photos.forEach(function (p) { if (p.ready) { have[p.id] = p.ver; if (p.hdVer === p.ver) hdh[p.id] = p.ver; } });
+      link.send({ t: 'welcome', sid: S.sid, have: have, hd: hdh, shown: S.shown });
       refreshStatus();
     } else if (h.t === 'photo') {
       var p = findP(h.id); if (!p) { p = { id: h.id }; photos.push(p); }
       if (p.ready && p.ver === h.ver) { return; }
-      p.label = h.label; p.w = h.w; p.h = h.h; p.ver = h.ver; p.strokes = h.s || []; p.view = h.v || null; p.ready = false;
+      p.label = h.label; p.w = h.w; p.h = h.h; p.ver = h.ver; p.hdVer = 0; p.strokes = h.s || []; p.view = h.v || null; p.ready = false;
       var url = URL.createObjectURL(new Blob([bin], { type: 'image/jpeg' })), im = new Image();
       im.onload = function () {
         if (p.url) URL.revokeObjectURL(p.url);
@@ -756,6 +804,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       };
       im.onerror = function () { URL.revokeObjectURL(url); p.ready = false; p.ver = 0; };
       im.src = url;
+    } else if (h.t === 'hd') {
+      applyHd(h, bin, 0);
     } else if (h.t === 'show') {
       S.shown = (h.ids || (h.id ? [h.id] : [])).slice(0, MAXP); applyShown();
     } else if (h.t === 'view') {
@@ -771,11 +821,25 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       tvStage.render();
     } else if (h.t === 'del') {
       var x = findP(h.id); if (!x) return;
-      if (x.url) URL.revokeObjectURL(x.url);
+      if (x.url) URL.revokeObjectURL(x.url); if (x.hurl) URL.revokeObjectURL(x.hurl);
       photos = photos.filter(function (z) { return z !== x; });
       if (tvStage && tvStage.cursor && tvStage.cursor.id === h.id) tvStage.cursor = null;
       var i = S.shown.indexOf(h.id); if (i >= 0) { S.shown.splice(i, 1); applyShown(); }
     }
+  }
+  function applyHd(h, bin, tries) {
+    var hp = findP(h.id);
+    if (!hp || !hp.ready || hp.ver !== h.ver) { if (tries < 20 && (!hp || hp.ver === h.ver || !hp.ready)) setTimeout(function () { applyHd(h, bin, tries + 1); }, 500); return; }
+    if (hp.hdVer === h.ver) return;
+    var u = URL.createObjectURL(new Blob([bin], { type: 'image/jpeg' })), im = new Image();
+    im.onload = function () {
+      if (hp.ver !== h.ver || !findP(hp.id)) { URL.revokeObjectURL(u); return; }
+      if (hp.hurl) URL.revokeObjectURL(hp.hurl);
+      hp.hurl = u; hp.img = im; hp.hdVer = h.ver;
+      if (S.shown.indexOf(hp.id) >= 0 && tvStage) tvStage.render();
+    };
+    im.onerror = function () { URL.revokeObjectURL(u); };
+    im.src = u;
   }
   function ensureTv() {
     var tv = document.getElementById('cbTv');
@@ -820,8 +884,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function ctlMsg(h) {
     if (h.t === 'welcome') {
       S.lastHost = Date.now();
-      if (S.hostSid !== h.sid) { S.hostSid = h.sid; photos.forEach(function (p) { p.sentAt = 0; }); }
-      syncTo(h.have || {}, h.shown || []);
+      if (S.hostSid !== h.sid) { S.hostSid = h.sid; photos.forEach(function (p) { p.sentAt = 0; p.hdSentAt = 0; }); }
+      syncTo(h.have || {}, h.shown || [], h.hd || {});
       refreshStatus();
     } else if (h.t === 'strokes') {
       var p = findP(h.id); if (!p) return; p.strokes = h.s || [];
@@ -830,7 +894,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       S.shown = []; closeFull(); setSt('Tivi đã đóng bài', 'info');
     }
   }
-  function syncTo(have, shown) {
+  function syncTo(have, shown, hd) {
     var now = Date.now(), n = 0;
     photos.forEach(function (p) {
       if (have[p.id] === p.ver) return;
@@ -842,12 +906,24 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var sp = findP(id); if (!sp) return;
       link.send({ t: 'strokes', id: id, s: sp.strokes }); link.send({ t: 'view', id: id, v: sp.view || null });
     });
+    photos.forEach(function (p) { if (have[p.id] === p.ver && p.hdBytes && hd[p.id] !== p.ver) sendHd(p); });
     if (n) { S.syncMsg = true; setSt('⬆ Đang gửi ' + n + ' ảnh lên tivi...', 'info'); }
+  }
+  var hdQ = Promise.resolve();
+  function sendHd(p) {
+    if (!p.hdBytes || !link) return;
+    if (p.hdSentVer === p.ver && p.hdSentAt && Date.now() - p.hdSentAt < 60000) return;
+    p.hdSentVer = p.ver; p.hdSentAt = Date.now();
+    var ver = p.ver, l = link;
+    hdQ = hdQ.then(function () {
+      if (link !== l || !findP(p.id) || p.ver !== ver) return;
+      return l.send({ t: 'hd', id: p.id, ver: ver }, p.hdBytes).then(function (ok) { if (!ok) p.hdSentAt = 0; });
+    });
   }
   function sendPhoto(p) {
     p.sentAt = Date.now(); p.sentVer = p.ver;
     link.send({ t: 'photo', id: p.id, label: p.label, w: p.w, h: p.h, ver: p.ver, s: p.strokes, v: p.view || null }, p.bytes).then(function (ok) {
-      if (!ok) { p.sentAt = 0; }
+      if (!ok) { p.sentAt = 0; } else sendHd(p);
       S.syncMsg = false; refreshStatus();
     });
   }
@@ -886,7 +962,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       timers.forEach(clearInterval); timers = []; if (link) link.close(); link = null;
       S.lastHost = 0; S.hostSid = null; S.brokers = []; S.fatal = '';
       link = createLink('c', code, { onmsg: ctlMsg, onbrokers: onBrokers, onfatal: onFatal });
-      photos.forEach(function (p) { p.sentAt = 0; }); startBeat(); setSt('Đang kết nối lại...', 'info');
+      photos.forEach(function (p) { p.sentAt = 0; p.hdSentAt = 0; }); startBeat(); setSt('Đang kết nối lại...', 'info');
     };
     $('#cbExit').onclick = function () { viewLobby(); };
     $('#cbLibBtn').onclick = openLib;
@@ -1059,7 +1135,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     clearTimeout(saveT); saveT = 0;
     var ids = Object.keys(dirty); if (!ids.length) return Promise.resolve();
     var recs = ids.map(function (k) { return dirty[k]; }).filter(function (p) { return photos.indexOf(p) >= 0; }).map(function (p) {
-      return { id: p.id, label: p.label, student: p.student || '', w: p.w, h: p.h, ver: p.ver, strokes: p.strokes, view: p.view || null, bytes: p.bytes, ord: p.ord || 0 };
+      return { id: p.id, label: p.label, student: p.student || '', w: p.w, h: p.h, ver: p.ver, strokes: p.strokes, view: p.view || null, bytes: p.bytes, hdBytes: p.hdBytes || null, ord: p.ord || 0 };
     });
     dirty = {};
     return dbTx(['photos', 'meta'], 'readwrite', function (tx) {
@@ -1081,8 +1157,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       im.onload = function () {
         bl.arrayBuffer().then(function (ab) {
           p.bytes = new Uint8Array(ab); p.img = im;
+          if (r.hdBytes) { p.hdBytes = r.hdBytes; p.hdBlob = new Blob([r.hdBytes], { type: 'image/jpeg' }); }
           if (!findP(p.id)) photos.push(p);
-          res();
+          loadHd(p); res();
         }, function () { URL.revokeObjectURL(p.url); res(); });
       };
       im.onerror = function () { URL.revokeObjectURL(p.url); res(); };
@@ -1113,7 +1190,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
   function removePhoto(p) {
     if (link) link.send({ t: 'del', id: p.id });
-    if (p.url) URL.revokeObjectURL(p.url);
+    if (p.url) URL.revokeObjectURL(p.url); if (p.hurl) URL.revokeObjectURL(p.hurl);
     photos = photos.filter(function (z) { return z !== p; });
     S.shown = S.shown.filter(function (id) { return id !== p.id; }); S.pick = S.pick.filter(function (id) { return id !== p.id; });
     delete curSt[p.id]; dbDelPhoto(p.id).then(function () { saveNote(true); });
@@ -1176,6 +1253,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }
       k = k || 1; var o = gy * gw + gx; B[0][o] = r / k; B[1][o] = g2 / k; B[2][o] = b / k;
     }
+    for (ch = 0; ch < 3; ch++) {                                   // chống loá: ô nào sáng bất thường (chói đèn / flash) bị chặn ở mức giấy thật, để không kéo tối vùng chữ xung quanh
+      var srt0 = Array.prototype.slice.call(B[ch]).sort(function (a, b) { return a - b; }), capG = Math.min(255, srt0[Math.min(N - 1, Math.floor(N * 0.7))] * 1.15 + 4);
+      for (i = 0; i < N; i++) if (B[ch][i] > capG) B[ch][i] = capG;
+    }
     for (ch = 0; ch < 3; ch++) {                                   // nở (max 3×3) để ô toàn nét đậm lấy nền ô bên cạnh, rồi làm mịn
       var src = B[ch], mx = new Float32Array(N), sm = new Float32Array(N), pass;
       for (gy = 0; gy < gh; gy++) for (gx = 0; gx < gw; gx++) {
@@ -1194,7 +1275,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var fl = [0, 0, 0];                                             // sàn nền = 70% mức giấy (phân vị 80): bóng đổ nhẹ được sửa, còn mép bàn tối thì KHÔNG bị "làm trắng"
     for (ch = 0; ch < 3; ch++) { var sorted = Array.prototype.slice.call(B[ch]).sort(function (a, b) { return a - b; }); fl[ch] = Math.max(40, 0.7 * sorted[Math.min(N - 1, Math.floor(N * 0.8))]); }
     var lut = new Uint8Array(256);                                  // đường cong: giấy → trắng tinh, mực / bút chì đậm hơn
-    for (i = 0; i < 256; i++) { var yv = Math.max(0, Math.min(1, (i / 255 - 0.10) / 0.85)); lut[i] = Math.round(255 * Math.pow(yv, 1.35)); }
+    for (i = 0; i < 256; i++) { var yv = Math.max(0, Math.min(1, (i / 255 - 0.10) / 0.85)); lut[i] = Math.round(14 + 233 * Math.pow(yv, 1.35)); }   /* giấy → trắng dịu 247 (không chói mắt), mực → 14 (không đen đặc, chữ mảnh vẫn rõ) */
     var xi = new Int32Array(w), xf = new Float32Array(w);
     for (x = 0; x < w; x++) { var fx = Math.max(0, Math.min(gw - 1, (x + 0.5) / cs - 0.5)); xi[x] = Math.min(gw - 2 < 0 ? 0 : gw - 2, Math.floor(fx)); xf[x] = gw > 1 ? fx - xi[x] : 0; }
     for (y = 0; y < h; y++) {
@@ -1211,7 +1292,42 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }
     }
   }
-  window.CBImg = { detectPage: detectPage, enhancePixels: enhancePixels };
+  /* làm sắc nét chữ (unsharp mask, bán kính 2px) – chỉ dùng cho bản ảnh nét cao */
+  function sharpenPixels(d, w, h, amt, R0) {
+    var R = Math.max(1, Math.min(6, Math.round(R0 || 2))), win = 2 * R + 1, t = new Uint8ClampedArray(d.length), x, y, ch, i, acc, col = new Uint8ClampedArray(h);
+    for (y = 0; y < h; y++) for (ch = 0; ch < 3; ch++) {
+      var row = y * w * 4 + ch; acc = 0;
+      for (x = -R; x <= R; x++) acc += d[row + Math.max(0, Math.min(w - 1, x)) * 4];
+      for (x = 0; x < w; x++) {
+        t[row + x * 4] = acc / win;
+        acc += d[row + Math.min(w - 1, x + R + 1) * 4] - d[row + Math.max(0, x - R) * 4];
+      }
+    }
+    for (x = 0; x < w; x++) for (ch = 0; ch < 3; ch++) {
+      var o = x * 4 + ch; acc = 0;
+      for (y = -R; y <= R; y++) acc += t[Math.max(0, Math.min(h - 1, y)) * w * 4 + o];
+      for (y = 0; y < h; y++) {
+        col[y] = acc / win;
+        acc += t[Math.min(h - 1, y + R + 1) * w * 4 + o] - t[Math.max(0, y - R) * w * 4 + o];
+      }
+      for (y = 0; y < h; y++) { i = y * w * 4 + o; var v = d[i] + amt * (d[i] - col[y]); d[i] = v < 0 ? 0 : v > 255 ? 255 : v; }
+    }
+  }
+  /* cân lại sáng/tối cho đúng vùng đang xem: nền giấy (phân vị 85) về ~246. Vùng tối (bóng đổ, ảnh thiếu sáng) được nâng lên, vùng quá chói được hạ xuống. Giữ nguyên tông màu (cùng 1 hệ số cho R,G,B). Trả về hệ số đã dùng (1 = không đổi) */
+  function tonePixels(d, w, h) {
+    var hist = new Int32Array(256), n = 0, i, step = Math.max(1, Math.floor(Math.sqrt(w * h / 40000)));
+    for (var y = 0; y < h; y += step) for (var x = 0; x < w; x += step) { i = (y * w + x) * 4; hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++; n++; }
+    if (!n) return 1;
+    var acc = 0, p85 = 255, t;
+    for (t = 0; t < 256; t++) { acc += hist[t]; if (acc >= n * 0.85) { p85 = t; break; } }
+    if (p85 < 110) return 1;                                         // không phải trang giấy (ảnh tối / hình màu đậm): để nguyên
+    var gain = Math.max(0.88, Math.min(1.45, 246 / Math.max(1, p85)));
+    if (Math.abs(gain - 1) < 0.03) return 1;
+    var lut = new Uint8Array(256); for (t = 0; t < 256; t++) lut[t] = Math.min(255, Math.round(t * gain));
+    for (i = 0; i < d.length; i += 4) { d[i] = lut[d[i]]; d[i + 1] = lut[d[i + 1]]; d[i + 2] = lut[d[i + 2]]; }
+    return gain;
+  }
+  window.CBImg = { detectPage: detectPage, enhancePixels: enhancePixels, sharpenPixels: sharpenPixels, tonePixels: tonePixels };
 
   function findPage(im, nw, nh) {
     var m = Math.min(1, 320 / Math.max(nw, nh)), w = Math.max(8, Math.round(nw * m)), h = Math.max(8, Math.round(nh * m));
@@ -1223,25 +1339,37 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
 
   /* ---------- xử lý ảnh ---------- */
+  var MAXHD = 3000;                       /* bản ảnh nét cao dùng khi phóng to (bản xem nhanh vẫn ≤ MAXPX để gửi lên tivi nhanh) */
   function prep(file) {
     return new Promise(function (res, rej) {
       var url = URL.createObjectURL(file), im = new Image();
       im.onload = function () {
         var nw = im.naturalWidth, nh = im.naturalHeight, sx = 0, sy = 0, sw = nw, sh = nh, enh = enhOn();
         if (enh) { try { var bx = findPage(im, nw, nh); if (bx) { sx = bx.x; sy = bx.y; sw = bx.w; sh = bx.h; } } catch (_) { sx = sy = 0; sw = nw; sh = nh; } }
-        var k = Math.min(1, MAXPX / Math.max(sw, sh));
-        var w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
-        var c = document.createElement('canvas'); c.width = w; c.height = h;
-        var cx = c.getContext('2d'); cx.drawImage(im, sx, sy, sw, sh, 0, 0, w, h); URL.revokeObjectURL(url);
-        if (enh) { try { var id = cx.getImageData(0, 0, w, h); enhancePixels(id.data, w, h); cx.putImageData(id, 0, 0); } catch (_) { cx.drawImage(im, sx, sy, sw, sh, 0, 0, w, h); } }
-        c.toBlob(function (b) {
-          if (!b) return rej(new Error('blob'));
-          b.arrayBuffer().then(function (ab) { res({ blob: b, bytes: new Uint8Array(ab), w: w, h: h }); }, rej);
-        }, 'image/jpeg', enh ? 0.86 : 0.8);
+        var kh = Math.min(1, MAXHD / Math.max(sw, sh)), hw = Math.max(1, Math.round(sw * kh)), hh = Math.max(1, Math.round(sh * kh));
+        var hc = document.createElement('canvas'); hc.width = hw; hc.height = hh;
+        var hx = hc.getContext('2d'); hx.imageSmoothingQuality = 'high'; hx.drawImage(im, sx, sy, sw, sh, 0, 0, hw, hh); URL.revokeObjectURL(url);
+        if (enh) { try { var id = hx.getImageData(0, 0, hw, hh); enhancePixels(id.data, hw, hh); sharpenPixels(id.data, hw, hh, 0.6); hx.putImageData(id, 0, 0); } catch (_) { hx.drawImage(im, sx, sy, sw, sh, 0, 0, hw, hh); } }
+        var k = Math.min(1, MAXPX / Math.max(hw, hh)), w = Math.max(1, Math.round(hw * k)), h = Math.max(1, Math.round(hh * k)), pc = hc, hasHd = k < 1;
+        if (hasHd) { pc = document.createElement('canvas'); pc.width = w; pc.height = h; var px = pc.getContext('2d'); px.imageSmoothingQuality = 'high'; px.drawImage(hc, 0, 0, w, h); }
+        function toB(cv, q) { return new Promise(function (r2) { cv.toBlob(function (b) { if (!b) return r2(null); b.arrayBuffer().then(function (ab) { r2({ blob: b, bytes: new Uint8Array(ab) }); }, function () { r2(null); }); }, 'image/jpeg', q); }); }
+        toB(pc, enh ? 0.86 : 0.8).then(function (a) {
+          if (!a) return rej(new Error('blob'));
+          if (!hasHd) return res({ blob: a.blob, bytes: a.bytes, w: w, h: h });
+          return toB(hc, enh ? 0.9 : 0.84).then(function (b2) { res({ blob: a.blob, bytes: a.bytes, w: w, h: h, hdBlob: b2 && b2.blob, hdBytes: b2 && b2.bytes }); });
+        });
       };
       im.onerror = function () { URL.revokeObjectURL(url); rej(new Error('img')); };
       im.src = url;
     });
+  }
+  /* nạp bản nét cao làm ảnh vẽ chính (phóng to sẽ nét); xem nhanh vẫn dùng ảnh nhỏ cho ảnh thu nhỏ */
+  function loadHd(p) {
+    if (!p.hdBlob) return;
+    var u = URL.createObjectURL(p.hdBlob), im = new Image();
+    im.onload = function () { if (p.hurl) URL.revokeObjectURL(p.hurl); p.hurl = u; p.img = im; if (stage) stage.render(); };
+    im.onerror = function () { URL.revokeObjectURL(u); };
+    im.src = u;
   }
   function addFiles(files) {
     var arr = [].slice.call(files);
@@ -1249,11 +1377,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var f = arr.shift(); if (!f) return;
       if (enhOn()) setSt('⏳ Đang cắt & làm rõ ảnh...', 'info');
       prep(f).then(function (r) {
-        var p = { id: uid(), label: 'Bài ' + (++S.n), student: '', blob: r.blob, bytes: r.bytes, w: r.w, h: r.h, ver: 1, strokes: [], ord: Date.now() };
+        var p = { id: uid(), label: 'Bài ' + (++S.n), student: '', blob: r.blob, bytes: r.bytes, hdBlob: r.hdBlob || null, hdBytes: r.hdBytes || null, w: r.w, h: r.h, ver: 1, strokes: [], ord: Date.now() };
         p.url = URL.createObjectURL(r.blob);
         var im = new Image();
         im.onload = function () {
-          p.img = im; photos.push(p); renderThumbs(); markDirty(p); renderSavedCard();
+          p.img = im; photos.push(p); renderThumbs(); markDirty(p); renderSavedCard(); loadHd(p);
           if (S.lastHost && link) sendPhoto(p);
           setSt('Đã thêm ' + p.label + ' — chạm vào ảnh nhỏ để chiếu lên tivi', 'ok'); next();
         };
@@ -1262,23 +1390,24 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     })();
   }
   function rotate(p) {
-    var c = document.createElement('canvas'); c.width = p.h; c.height = p.w;
-    var x = c.getContext('2d'); x.translate(c.width, 0); x.rotate(Math.PI / 2); x.drawImage(p.img, 0, 0);
-    var H = p.h;
+    function rc(img, W, H) { var c = document.createElement('canvas'); c.width = H; c.height = W; var x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.translate(H, 0); x.rotate(Math.PI / 2); x.drawImage(img, 0, 0, W, H); return c; }
+    function tb(c, q) { return new Promise(function (r) { c.toBlob(function (b) { if (!b) return r(null); b.arrayBuffer().then(function (ab) { r({ blob: b, bytes: new Uint8Array(ab) }); }, function () { r(null); }); }, 'image/jpeg', q); }); }
+    var H = p.h, nw = p.img.naturalWidth || p.w, nh = p.img.naturalHeight || p.h, hasHd = !!p.hdBytes && nw > p.w;
+    var pc = rc(p.img, p.w, p.h), hc = hasHd ? rc(p.img, nw, nh) : null;
     p.strokes.forEach(function (s) {
       if (s.k === 's') { var nx = H - s.y, ny = s.x; s.x = nx; s.y = ny; }
       else for (var i = 0; i < s.a.length; i += 2) { var ax = H - s.a[i + 1], ay = s.a[i]; s.a[i] = ax; s.a[i + 1] = ay; }
     });
-    c.toBlob(function (b) {
-      if (!b) return;
-      b.arrayBuffer().then(function (ab) {
-        if (p.url) URL.revokeObjectURL(p.url);
-        p.blob = b; p.bytes = new Uint8Array(ab); p.w = c.width; p.h = c.height; p.ver++; p.sentAt = 0; p.view = null; p.url = URL.createObjectURL(b);
-        var im = new Image();
-        im.onload = function () { p.img = im; markDirty(p); if (S.shown.indexOf(p.id) >= 0) refreshStage(); renderThumbs(); if (S.lastHost && link) sendPhoto(p); };
-        im.src = p.url;
-      });
-    }, 'image/jpeg', 0.8);
+    Promise.all([tb(pc, 0.82), hc ? tb(hc, 0.9) : Promise.resolve(null)]).then(function (r) {
+      var a = r[0], b2 = r[1]; if (!a) return;
+      if (p.url) URL.revokeObjectURL(p.url);
+      if (p.hurl) { URL.revokeObjectURL(p.hurl); p.hurl = null; }
+      p.blob = a.blob; p.bytes = a.bytes; p.hdBlob = b2 ? b2.blob : null; p.hdBytes = b2 ? b2.bytes : null;
+      p.w = pc.width; p.h = pc.height; p.ver++; p.sentAt = 0; p.hdSentAt = 0; p.view = null; p.url = URL.createObjectURL(a.blob);
+      var im = new Image();
+      im.onload = function () { p.img = im; loadHd(p); markDirty(p); if (S.shown.indexOf(p.id) >= 0) refreshStage(); renderThumbs(); if (S.lastHost && link) sendPhoto(p); };
+      im.src = p.url;
+    });
   }
 
 
@@ -1307,21 +1436,23 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
   /* vẽ bài đã chấm (ảnh + toàn bộ nét) ra canvas, có thanh tên học sinh phía trên */
   function renderAnnotated(p, header, cls) {
-    var big = Math.max(p.w, p.h), u = big / 1000, bh = header ? Math.round(Math.max(56, big * 0.05)) : 0;
-    var c = document.createElement('canvas'); c.width = p.w; c.height = p.h + bh;
-    var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    var big = Math.max(p.w, p.h), u = big / 1000, bh = header ? Math.round(Math.max(56, big * 0.05)) : 0, W = p.w;
+    var nat = (p.img && p.img.naturalWidth) || p.w, sc = Math.max(1, Math.min(1.6, nat / p.w));
+    var c = document.createElement('canvas'); c.width = Math.round(p.w * sc); c.height = Math.round((p.h + bh) * sc);
+    var x = c.getContext('2d'); x.scale(c.width / p.w, c.height / (p.h + bh)); x.imageSmoothingQuality = 'high';
+    x.fillStyle = '#fff'; x.fillRect(0, 0, W, p.h + bh);
     if (bh) {
-      x.fillStyle = '#eef2ff'; x.fillRect(0, 0, c.width, bh);
-      x.fillStyle = '#c7d2fe'; x.fillRect(0, bh - 2, c.width, 2);
+      x.fillStyle = '#eef2ff'; x.fillRect(0, 0, W, bh);
+      x.fillStyle = '#c7d2fe'; x.fillRect(0, bh - 2, W, 2);
       var fam = '"Inter","Segoe UI",Roboto,Arial,sans-serif', right = (cls ? cls + '  ·  ' : '') + dateStr('/');
       var fs = Math.round(bh * 0.52), nm = nameOf(p);
       x.textBaseline = 'middle'; x.fillStyle = '#111827';
       x.font = '700 ' + fs + 'px ' + fam;
-      while (fs > 12 && x.measureText(nm).width > c.width * 0.62) { fs -= 2; x.font = '700 ' + fs + 'px ' + fam; }
+      while (fs > 12 && x.measureText(nm).width > W * 0.62) { fs -= 2; x.font = '700 ' + fs + 'px ' + fam; }
       x.textAlign = 'left'; x.fillText(nm, Math.round(bh * 0.3), bh / 2);
       var fs2 = Math.round(bh * 0.32); x.font = '500 ' + fs2 + 'px ' + fam;
-      while (fs2 > 10 && x.measureText(right).width > c.width * 0.34) { fs2 -= 2; x.font = '500 ' + fs2 + 'px ' + fam; }
-      x.fillStyle = '#4b5563'; x.textAlign = 'right'; x.fillText(right, c.width - Math.round(bh * 0.3), bh / 2);
+      while (fs2 > 10 && x.measureText(right).width > W * 0.34) { fs2 -= 2; x.font = '500 ' + fs2 + 'px ' + fam; }
+      x.fillStyle = '#4b5563'; x.textAlign = 'right'; x.fillText(right, W - Math.round(bh * 0.3), bh / 2);
     }
     x.save(); x.translate(0, bh); x.drawImage(p.img, 0, 0, p.w, p.h);
     p.strokes.forEach(function (s) { drawS(x, s, u); });
