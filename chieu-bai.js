@@ -27,7 +27,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   'use strict';
 
   var BASE = (function () { try { var s = document.currentScript; return s && s.src ? s.src.replace(/[^\/]*$/, '') : ''; } catch (e) { return ''; } })();
-  var VER = '20261233';
+  var VER = '20261234';
   var BROKERS = (typeof window !== 'undefined' && window.CB_BROKERS) || [
     { n: 'EMQX', u: 'wss://broker.emqx.io:8084/mqtt' },
     { n: 'HiveMQ', u: 'wss://broker.hivemq.com:8884/mqtt' },
@@ -300,7 +300,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       for (var i = 2; i < a.length; i += 2) c.lineTo(a[i], a[i + 1]);
       c.stroke();
     } else if (s.k === 's') {
-      c.save(); c.translate(s.x, s.y); c.rotate((s.q || 0) * Math.PI / 2);
+      c.save(); c.translate(s.x, s.y);   /* dấu ✓ ✗ luôn thẳng đứng theo màn hình, không xoay theo ảnh */
       c.lineWidth = 12 * k; c.beginPath();
       if (s.s === 'ok') { c.strokeStyle = '#16a34a'; c.moveTo(-30 * k, 2 * k); c.lineTo(-8 * k, 26 * k); c.lineTo(34 * k, -30 * k); }
       else { c.strokeStyle = '#dc2626'; c.moveTo(-26 * k, -26 * k); c.lineTo(26 * k, 26 * k); c.moveTo(26 * k, -26 * k); c.lineTo(-26 * k, 26 * k); }
@@ -1266,7 +1266,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var x = c.getContext('2d'); x.translate(c.width, 0); x.rotate(Math.PI / 2); x.drawImage(p.img, 0, 0);
     var H = p.h;
     p.strokes.forEach(function (s) {
-      if (s.k === 's') { var nx = H - s.y, ny = s.x; s.x = nx; s.y = ny; s.q = ((s.q || 0) + 1) & 3; }
+      if (s.k === 's') { var nx = H - s.y, ny = s.x; s.x = nx; s.y = ny; }
       else for (var i = 0; i < s.a.length; i += 2) { var ax = H - s.a[i + 1], ay = s.a[i]; s.a[i] = ax; s.a[i + 1] = ay; }
     });
     c.toBlob(function (b) {
