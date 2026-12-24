@@ -163,25 +163,29 @@
     }
     const wait=ms=>new Promise(r=>setTimeout(r,ms));
     async function gem(key,prompt){
+      try{return await gem1(key,prompt);}
+      catch(e){const k2=(GKEY.all?GKEY.all():[]).find(k=>k!==key);if(e.quota&&k2)return gem1(k2,prompt);throw e;}
+    }
+    async function gem1(key,prompt){
       const body=JSON.stringify({contents:[{role:'user',parts:[{text:prompt}]}],systemInstruction:{parts:[{text:SYS}]},generationConfig:{maxOutputTokens:16384,temperature:0.4,responseMimeType:'application/json'}});
       const chain=models();let res,data,M;
       for(let ci=0;ci<chain.length;ci++){
       M=chain[ci];const url='https://generativelanguage.googleapis.com/v1beta/models/'+M+':generateContent';
       for(let a=0;a<3;a++){
-        const ctl=typeof AbortController==='function'?new AbortController():null,tm=ctl?setTimeout(()=>ctl.abort(),180000):0;
+        const ctl=typeof AbortController==='function'?new AbortController():null,tm=ctl?setTimeout(()=>ctl.abort(),90000):0;
         try{res=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body,signal:ctl?ctl.signal:undefined});}
         catch(e){if(tm)clearTimeout(tm);throw new Error(e&&e.name==='AbortError'?'Gemini phản hồi quá lâu, hãy thử lại.':'Không kết nối được tới Gemini. Kiểm tra mạng (hoặc VPN/tường lửa chặn googleapis.com).');}
         if(tm)clearTimeout(tm);
         if((res.status===500||res.status===503)&&a<2){await wait(2500*(a+1));continue;}
         break;}
-      if(res.status===404&&ci<chain.length-1)continue;   /* model đã bị gỡ: thử model kế tiếp */
+      if([404,429,500,503].includes(res.status)&&ci<chain.length-1)continue;   /* model đã bị gỡ: thử model kế tiếp */
       break;}
       try{data=await res.json();}catch(e){data=null;}
       if(!res.ok){
         const raw=(data&&data.error&&data.error.message)||('HTTP '+res.status);
         if(res.status===401||res.status===403||(res.status===400&&/api key|API_KEY/i.test(raw))){dk();const er=new Error('API key không hợp lệ hoặc không có quyền dùng '+M+'. Hãy nhập lại key.');er.key=1;throw er;}
         if(res.status===404)throw new Error('Không tìm thấy model '+M+' với key này (hãy nhập lại key ở tab Prompt AI để cập nhật danh sách model).');
-        if(res.status===429)throw new Error('Đã hết hạn mức gọi của key. Đợi khoảng 1 phút rồi thử lại.');
+        if(res.status===429){const er=new Error('Đã hết hạn mức gọi của key. Đợi khoảng 1 phút rồi thử lại.');er.quota=1;throw er;}
         throw new Error('Gemini lỗi: '+raw);}
       const c=data&&data.candidates&&data.candidates[0];
       if(!c)throw new Error('Gemini không trả về kết quả.');
@@ -264,7 +268,13 @@
 
     /* ---------- 4. Giao diện ---------- */
     let busy=false;
-    const msg=(t,c)=>{const m=$('gMsg');m.className='status'+(c?' '+c:'');m.textContent=t;};
+    /* Hộp thông báo nổi: #gMsg nằm cuối trang (dưới bảng điểm) nên người dùng không nhìn thấy */
+    const toast=(t,c)=>{let d=$('gAiToast');
+      if(!d){d=document.createElement('div');d.id='gAiToast';d.setAttribute('role','status');d.title='Bấm để đóng';
+        d.style.cssText='position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top,0px));transform:translateX(-50%);z-index:99998;width:min(560px,calc(100vw - 24px));box-sizing:border-box;padding:12px 16px;border-radius:12px;color:#fff;font-weight:600;cursor:pointer;box-shadow:0 8px 30px rgba(0,0,0,.45)';
+        d.onclick=()=>{d.style.display='none';};document.body.appendChild(d);}
+      d.style.background=c==='err'?'#b91c1c':c==='ok'?'#15803d':'#1d4ed8';d.textContent=t+'  ✕';d.style.display='';};
+    const msg=(t,c)=>{const m=$('gMsg');m.className='status'+(c?' '+c:'');m.textContent=t;toast(t,c);};
     async function run(){
       if(busy)return;
       const key=gk(),box=$('gAiKey');
@@ -272,7 +282,7 @@
       box.style.display='none';
       const C=cfg(),sems=mode<3?[mode]:[1,2].filter(hasData);
       if(!sems.length||!sems.every(hasData)){msg(mode<3?'Học kỳ '+mode+' chưa có điểm để phân tích. Hãy nhập file Excel (hoặc nhập điểm) trước.':'Chưa có dữ liệu điểm để phân tích. Hãy nhập file Excel trước.','err');return;}
-      busy=true;$('gAI').disabled=true;
+      busy=true;$('gAI').disabled=true;$('gAI').textContent='⏳ Đang phân tích…';
       try{
         const results=[];
         for(const s of sems){
@@ -285,7 +295,7 @@
       }catch(err){
         msg('Không phân tích được: '+err.message,'err');
         if(err.key){GKEY.open('Key bị từ chối — hãy nhập lại key hợp lệ.');}
-      }finally{busy=false;$('gAI').disabled=false;}
+      }finally{busy=false;$('gAI').disabled=false;$('gAI').textContent='🤖 Phân tích AI';}
     }
     $('gAI').addEventListener('click',run);
     const setKey=()=>{const k=$('gAiK').value.trim();
